@@ -28,7 +28,6 @@ public:
     int shutdownDrainState(TransportDrainState& state) override;
     void logDiagnostics(const char* reason) const override;
 
-    // Wake handler for Transport::setWakeHandler.
     static void wakeKernel();
 
 private:

@@ -10,7 +10,7 @@ namespace audio {
 namespace {
 
 constexpr int MICROPHONE_SAMPLE_RATE = 16000;
-constexpr int MICROPHONE_THREAD_PRIORITY = 0x10000100;
+constexpr int MICROPHONE_THREAD_PRIORITY = 0x10000100 - 12;
 constexpr int MICROPHONE_THREAD_STACK_SIZE = 0x10000;
 
 } // namespace
@@ -20,7 +20,6 @@ void MicrophoneInput::setError(app::AppError error, int detail)
     const bool changed = lastAppError() != error || lastError() != detail;
     __atomic_store_n(&lastError_, detail, __ATOMIC_RELEASE);
     __atomic_store_n(&lastAppError_, static_cast<int>(error), __ATOMIC_RELEASE);
-    // Retry loops report a new failure once, keeping file IO out of every retry.
     if (changed && error != app::AppError::None)
         vitaLogAppError(error, detail);
 }

@@ -12,7 +12,8 @@ namespace audio {
 namespace {
 
 constexpr size_t AUDIO_GRAIN = 512;
-constexpr int AUDIO_THREAD_PRIORITY = 0x10000100;
+
+constexpr int AUDIO_THREAD_PRIORITY = 0x10000100 - 16;
 constexpr int AUDIO_THREAD_STACK_SIZE = 0x10000;
 
 } // namespace
@@ -22,7 +23,6 @@ void Output::setError(app::AppError error, int detail)
     const bool changed = lastAppError() != error || lastError() != detail;
     __atomic_store_n(&lastError_, detail, __ATOMIC_RELEASE);
     __atomic_store_n(&lastAppError_, static_cast<int>(error), __ATOMIC_RELEASE);
-    // Retry loops report a new failure once, keeping file IO out of every retry.
     if (changed && error != app::AppError::None)
         vitaLogAppError(error, detail);
 }
@@ -175,6 +175,7 @@ void Output::run()
 
             if (!ensurePort())
                 break;
+            applyVolume();
 
             const int result = sceAudioOutOutput(port_, output.data());
             if (result < 0) {
@@ -204,6 +205,7 @@ bool Output::pushPcm16(const int16_t* samples, size_t sampleCount)
 
     if (queueSamples_ + sampleCount > queueLimit) {
         const size_t discard = queueSamples_ + sampleCount - queueLimit;
+        __atomic_add_fetch(&overflows_, 1u, __ATOMIC_RELEASE);
         queueRead_ = (queueRead_ + discard) % queue_.size();
         queueSamples_ -= discard;
     }
@@ -223,6 +225,19 @@ bool Output::pushPcm16(const int16_t* samples, size_t sampleCount)
     sceKernelUnlockMutex(mutex_, 1);
     sceKernelSignalSema(dataReady_, 1);
     return true;
+}
+
+void Output::applyVolume()
+{
+    const int wanted = __atomic_load_n(&volume_, __ATOMIC_ACQUIRE);
+    if (wanted == appliedVolume_)
+        return;
+    int volume[2] = {wanted, wanted};
+    if (sceAudioOutSetVolume(port_,
+                             static_cast<SceAudioOutChannelFlag>(SCE_AUDIO_VOLUME_FLAG_L_CH |
+                                                                 SCE_AUDIO_VOLUME_FLAG_R_CH),
+                             volume) >= 0)
+        appliedVolume_ = wanted;
 }
 
 void Output::releaseSyncObjects()
@@ -252,6 +267,7 @@ void Output::close()
         sceAudioOutReleasePort(port_);
         port_ = -1;
     }
+    appliedVolume_ = -1;
 
     releaseSyncObjects();
     queueRead_ = 0;

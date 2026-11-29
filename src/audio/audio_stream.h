@@ -21,13 +21,18 @@ public:
     bool configured() const { return output_ != nullptr; }
 
     bool push(const uint8_t* data, size_t size);
+    void setDucked(bool ducked, uint8_t percent);
 
     uint32_t packets() const { return packets_; }
     uint32_t dropped() const { return dropped_; }
+    uint32_t underruns() const { return output_ ? output_->underruns() : 0; }
+    uint32_t overflows() const { return output_ ? output_->overflows() : 0; }
+    uint32_t queuedMs() const { return output_ ? output_->queuedMs() : 0; }
     void logStats(const char* prefix) const;
 
 private:
     bool drop(const char* why, int error);
+    void applyVolume();
 
     const char* name_;
     Encoding encoding_ = Encoding::Pcm16Le;
@@ -40,6 +45,8 @@ private:
     uint32_t packets_ = 0;
     uint64_t bytes_ = 0;
     uint32_t dropped_ = 0;
+    bool ducked_ = false;
+    uint8_t duckPercent_ = 100;
 };
 
 } // namespace audio

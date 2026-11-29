@@ -9,6 +9,7 @@ namespace carplay::core {
 constexpr size_t kScreenHeaderBytes = 128;
 
 void screen_stream_key(const uint8_t shared_secret[32], uint64_t connection_id, uint8_t key[32]);
+void data_stream_input_key(const uint8_t shared_secret[32], uint64_t connection_id, uint8_t key[32]);
 
 class ScreenStreamReceiver {
 public:

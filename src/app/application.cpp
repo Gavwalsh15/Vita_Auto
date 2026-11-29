@@ -14,8 +14,9 @@
 #include "logger/vita_log.h"
 
 #include <psp2/ctrl.h>
-#include <cstdio>
+#include <psp2/power.h>
 #include <cstring>
+#include <cstdio>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
@@ -40,18 +41,11 @@ int run()
     const bool usbAvailable = UsbTransport::pluginAvailable();
     auto activeSettings = [&]() {
         Settings active = settings;
-        if (!usbAvailable) {
+        if (!usbAvailable)
             active.connection = ConnectionMode::Wireless;
-            // Bluetooth, the Wi-Fi access point and CarPlay's iAP2 link all live
-            // in the same plugin, so they are missing too.
-            active.wireless.bluetooth = false;
-            active.wireless.wifiAp = false;
-            active.carplay = false;
-        }
         return active;
     };
 
-    // Set when the connection mode changes mid-attempt: stop, then reconnect now.
     bool modeSwitchPending = false;
     AppError lastError = AppError::None;
     AppError cleanupError = AppError::None;
@@ -60,6 +54,7 @@ int run()
     uint64_t nextUiPollUs = 0;
     uint64_t nextScreenUs = 0;
     uint64_t nextPowerTickUs = 0;
+    int loggedPower = -1;
 
     auto releaseHome = [&]() {
         if (!shellLock.releaseHome()) {
@@ -74,11 +69,13 @@ int run()
         vitaLogInfo("cleanup: joining input and IO threads");
         inputs::stopWorker();
         direct_session::join();
+        vitaLog("app: session closed; stopping video");
         inputs::stop();
         vitaLogInfo("cleanup: stopping video decoder");
         video::pipeline::stop();
         vitaLogInfo("cleanup: stopping display");
         const bool displayStopped = video::presenter::shutdown();
+        vitaLog("app: video stopped (display %s)", displayStopped ? "ok" : "failed");
         running = false;
         streaming = false;
         lastError = direct_session::lastError();
@@ -145,6 +142,13 @@ int run()
             settings.wireless.recoverDeviceName[0] = '\0';
             settingsSaved = saveSettings(settings);
         }
+        uint32_t phone[2] = {};
+        if (wireless_status::phone(phone[0], phone[1]) &&
+            (phone[0] != settings.wireless.lastPhone[0] || phone[1] != settings.wireless.lastPhone[1])) {
+            settings.wireless.lastPhone[0] = phone[0];
+            settings.wireless.lastPhone[1] = phone[1];
+            settingsSaved = saveSettings(settings);
+        }
     };
 
     vitaLogInfo("DIRECT USB runner start");
@@ -162,6 +166,12 @@ int run()
             if (nowUs >= nextPowerTickUs) {
                 sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
                 nextPowerTickUs = nowUs + 1000000;
+                const int power = (scePowerIsPowerOnline() ? 1 : 0) | (scePowerIsBatteryCharging() ? 2 : 0);
+                if (power != loggedPower) {
+                    vitaLog("power: external=%d charging=%d battery=%d%%", power & 1, power >> 1,
+                            scePowerGetBatteryLifePercent());
+                    loggedPower = power;
+                }
             }
             if (!inputWorker)
                 inputs::sample();
@@ -184,6 +194,7 @@ int run()
                     if (running)
                         direct_session::requestStop();
                 } else if (disconnectCombo) {
+                    vitaLog("app: disconnect requested%s", running ? "" : " (not running)");
                     disconnectRequested = true;
                     retryPending = false;
                     if (running)
@@ -191,25 +202,24 @@ int run()
                     else if (restartAllowed)
                         releaseHome();
                     nextScreenUs = 0;
-                } else if (!running && restartAllowed && (pressed & SCE_CTRL_TRIANGLE)) {
+                } else if ((pressed & SCE_CTRL_TRIANGLE) && !streaming &&
+                           (running ? !modeSwitchPending && !disconnectRequested : restartAllowed)) {
                     settings.audioOnVita = !settings.audioOnVita;
                     settingsSaved = saveSettings(settings);
-                    retryPending = false;
-                    releaseHome();
+                    if (running) {
+                        modeSwitchPending = true;
+                        direct_session::requestStop();
+                    } else {
+                        retryPending = false;
+                        releaseHome();
+                    }
                     nextScreenUs = 0;
                 } else if (usbAvailable && (pressed & SCE_CTRL_SQUARE) && !streaming &&
                            !disconnectRequested &&
                            (running ? !modeSwitchPending : restartAllowed)) {
-                    // Auto -> USB -> Wi-Fi -> CarPlay -> Auto, applied straight away.
-                    if (settings.carplay) {
-                        settings.carplay = false;
-                        settings.connection = ConnectionMode::Auto;
-                    } else if (settings.connection == ConnectionMode::Wireless) {
-                        settings.carplay = true;
-                    } else {
-                        settings.connection = settings.connection == ConnectionMode::Auto
-                            ? ConnectionMode::Usb : ConnectionMode::Wireless;
-                    }
+                    settings.connection = settings.connection == ConnectionMode::Auto ? ConnectionMode::Usb
+                        : settings.connection == ConnectionMode::Usb ? ConnectionMode::Wireless
+                                                                     : ConnectionMode::Auto;
                     settingsSaved = saveSettings(settings);
                     if (running) {
                         modeSwitchPending = true;
@@ -255,7 +265,7 @@ int run()
                 settingsSaved,
                 activeSettings().connection,
                 usbAvailable,
-                activeSettings().carplay
+                direct_session::carplayActive() && (running || disconnectRequested)
             );
             nextScreenUs = nowUs + SCREEN_REFRESH_US;
         }
@@ -264,7 +274,7 @@ int run()
 
     if (restartAllowed && !shellLock.release())
         restartAllowed = false;
-    vitaLogInfo("direct-usb: shutdown complete");
+    vitaLog("app: exiting");
     return restartAllowed ? 0 : 1;
 }
 

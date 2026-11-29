@@ -1,6 +1,6 @@
 #pragma once
 
-#include "carplay/audio_offer.h"
+#include "common/night_mode.h"
 #include "transport/wireless_config.h"
 
 namespace app {
@@ -25,8 +25,9 @@ struct Settings {
     ConnectionMode connection = ConnectionMode::Auto;
     char host[40] = {};
     WirelessConfig wireless;
-    bool carplay = false;
-    carplay::AudioOffer carplayAudio = carplay::AudioOffer::Full;
+    bool carplayBuffered = false;
+    common::NightConfig night;
+    uint8_t duckPercent = 25;
 };
 
 Settings loadSettings();

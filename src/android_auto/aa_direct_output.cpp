@@ -75,18 +75,18 @@ bool DirectSession::sendTouch(
     FixedWriter<160> report;
     for (size_t i = 0; i < count; ++i) {
         FixedWriter<32> pointer;
-        if (!pointer.varintField(1, std::min<uint16_t>(pointers[i].x, INPUT_MAX_X)) || // Field 1: X coordinate.
-            !pointer.varintField(2, std::min<uint16_t>(pointers[i].y, INPUT_MAX_Y)) || // Field 2: Y coordinate.
-            !pointer.varintField(3, pointers[i].id) || // Field 3: pointer id.
-            !touch.bytesField(1, pointer.data(), pointer.size())) // Field 1: pointer data, repeated.
+        if (!pointer.varintField(1, std::min<uint16_t>(pointers[i].x, INPUT_MAX_X)) ||
+            !pointer.varintField(2, std::min<uint16_t>(pointers[i].y, INPUT_MAX_Y)) ||
+            !pointer.varintField(3, pointers[i].id) ||
+            !touch.bytesField(1, pointer.data(), pointer.size()))
         {
             return false;
         }
     }
-    if (!touch.varintField(2, actionIndex) || // Field 2: index of the pointer the action is about.
-        !touch.varintField(3, static_cast<uint8_t>(action)) || // Field 3: touch action.
-        !report.varintField(1, sceKernelGetSystemTimeWide()) || // Field 1: event timestamp.
-        !report.bytesField(3, touch.data(), touch.size())) // Field 3: touch event.
+    if (!touch.varintField(2, actionIndex) ||
+        !touch.varintField(3, static_cast<uint8_t>(action)) ||
+        !report.varintField(1, sceKernelGetSystemTimeWide()) ||
+        !report.bytesField(3, touch.data(), touch.size()))
     {
         return false;
     }
@@ -108,13 +108,13 @@ bool DirectSession::sendButton(uint32_t keycode, bool down)
     FixedWriter<32> key;
     FixedWriter<40> keyEvent;
     FixedWriter<64> report;
-    if (!key.varintField(1, keycode) || // Field 1: Android keycode.
-        !key.varintField(2, down ? 1 : 0) || // Field 2: key down/up state.
-        !key.varintField(3, 0) || // Field 3: modifier flags.
-        !key.varintField(4, 0) || // Field 4: long press.
-        !keyEvent.bytesField(1, key.data(), key.size()) || // Field 1: key event data.
-        !report.varintField(1, sceKernelGetSystemTimeWide()) || // Field 1: event timestamp.
-        !report.bytesField(4, keyEvent.data(), keyEvent.size())) // Field 4: key event.
+    if (!key.varintField(1, keycode) ||
+        !key.varintField(2, down ? 1 : 0) ||
+        !key.varintField(3, 0) || // No modifiers
+        !key.varintField(4, 0) || // Not a long press
+        !keyEvent.bytesField(1, key.data(), key.size()) ||
+        !report.varintField(1, sceKernelGetSystemTimeWide()) ||
+        !report.bytesField(4, keyEvent.data(), keyEvent.size()))
     {
         return false;
     }

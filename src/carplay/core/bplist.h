@@ -18,6 +18,7 @@ public:
 
     static Plist boolean(bool value);
     static Plist integer(int64_t value);
+    static Plist unsigned_integer(uint64_t value);
     static Plist real(double value);
     static Plist string(const char *utf8);
     static Plist string(const char *utf8, size_t length);
@@ -29,6 +30,7 @@ public:
     bool is(Type type) const { return type_ == type; }
     bool as_bool() const { return type_ == Type::Bool && scalar_.flag; }
     int64_t as_int() const { return type_ == Type::Int ? scalar_.number : 0; }
+    bool is_unsigned() const { return unsigned_; }
     double as_real() const { return type_ == Type::Real ? scalar_.real : 0; }
     const char *as_string() const;
     const uint8_t *bytes() const { return text_.data(); }
@@ -49,6 +51,7 @@ private:
 
     Type type_ = Type::Null;
     bool failed_ = false;
+    bool unsigned_ = false;
     union {
         bool flag;
         int64_t number;

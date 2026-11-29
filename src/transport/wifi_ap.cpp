@@ -1,5 +1,7 @@
 #include "transport/wifi_ap.h"
 
+#include "common/byte_order.h"
+
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/net/net.h>
 
@@ -8,6 +10,7 @@
 
 #include "vita_auto_usb.h"
 #include "logger/vita_log.h"
+#include "transport/plugin_watch.h"
 
 namespace {
 
@@ -30,17 +33,9 @@ constexpr uint8_t DHCP_ACK = 5;
 constexpr uint8_t DHCP_NAK = 6;
 constexpr int DHCP_RECEIVE_TIMEOUT_US = 100000;
 
-uint32_t getU32(const uint8_t* p)
-{
-    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
-}
-
 uint8_t* putU32(uint8_t* p, uint32_t value)
 {
-    p[0] = uint8_t(value >> 24);
-    p[1] = uint8_t(value >> 16);
-    p[2] = uint8_t(value >> 8);
-    p[3] = uint8_t(value);
+    common::writeBe32(p, value);
     return p + 4;
 }
 
@@ -92,6 +87,7 @@ bool WifiAp::begin(const Config& config)
         state_ = State::Failed;
         return false;
     }
+    plugin_watch::start();
 
     SceNetEtherAddr mac{};
     const int macResult = sceNetGetMacAddress(&mac, 0);
@@ -127,7 +123,7 @@ bool WifiAp::begin(const Config& config)
     const int result = vitaAutoApStart(&request);
     if (result < 0) {
         vitaLog("wifi-ap: start refused (0x%08x)%s", static_cast<unsigned>(result),
-                result == -2 ? ": check wifi_ap_ssid, wifi_ap_channel (1-11) and "
+                result == -2 ? ": check bluetooth_name (the network name) and "
                                "wifi_ap_password (empty or 8-63 characters)" : "");
         end();
         state_ = State::Failed;
@@ -167,8 +163,11 @@ void WifiAp::logInfo(const VitaAutoApInfo& info, bool force)
             static_cast<unsigned>(dhcpLastSend_), dhcpLastOffer_ & 0xff,
             info.commandsSeen, info.responses);
 
-    vitaLog("wifi-ap: tx kicks %u frames %u stamped %u; driver flags 0x%08x",
-            info.txKicks, info.txFrames, info.txStamped, info.wlanFlags);
+    const uint16_t* op = info.poolOpcodes;
+    vitaLog("wifi-ap: tx kicks %u frames %u stamped %u; driver flags 0x%08x; command pool 0x%02x "
+            "(commands %04x %04x %04x %04x %04x %04x %04x %04x)",
+            info.txKicks, info.txFrames, info.txStamped, info.wlanFlags, info.poolNow,
+            op[0], op[1], op[2], op[3], op[4], op[5], op[6], op[7]);
 }
 
 WifiAp::State WifiAp::poll()
@@ -184,10 +183,11 @@ WifiAp::State WifiAp::poll()
                 failureName(info.failureStage), info.failureStage,
                 static_cast<unsigned>(info.failureResult), info.moduleNid);
 
-        vitaLog("wifi-ap: command failure %d, driver pool 0x%02x, in flight 0x%08x; "
-                "previous stop %d (still in flight 0x%08x)",
-                info.commandFailure, info.poolMask, info.pendingAtFail,
-                info.stopResult, info.stopPending);
+        const uint16_t* op = info.poolOpcodes;
+        vitaLog("wifi-ap: command failure %d, driver pool 0x%02x (commands %04x %04x %04x %04x %04x %04x %04x %04x), "
+                "in flight 0x%08x; previous stop %d (still in flight 0x%08x)",
+                info.commandFailure, info.poolMask, op[0], op[1], op[2], op[3], op[4], op[5], op[6], op[7],
+                info.pendingAtFail, info.stopResult, info.stopPending);
         end();
         state_ = State::Failed;
         return state_;
@@ -298,11 +298,11 @@ void WifiAp::dhcpPoll()
         return;
     ++udpIn_;
     if (length < DHCP_OPTIONS_AT || pkt[0] != 1 || pkt[1] != 1 || pkt[2] != 6 ||
-        getU32(pkt + 236) != DHCP_MAGIC)
+        common::readBe32(pkt + 236) != DHCP_MAGIC)
         return;
 
     uint8_t type = 0;
-    uint32_t requested = getU32(pkt + 12); // ciaddr, unless option 50 names one
+    uint32_t requested = common::readBe32(pkt + 12); // ciaddr, unless option 50 names one
     uint32_t serverId = 0;
     for (int at = DHCP_OPTIONS_AT; at + 1 < length && pkt[at] != 255;) {
         const uint8_t code = pkt[at];
@@ -316,9 +316,9 @@ void WifiAp::dhcpPoll()
         if (code == 53 && size == 1)
             type = pkt[at + 2];
         else if (code == 50 && size == 4)
-            requested = getU32(pkt + at + 2);
+            requested = common::readBe32(pkt + at + 2);
         else if (code == 54 && size == 4)
-            serverId = getU32(pkt + at + 2);
+            serverId = common::readBe32(pkt + at + 2);
         at += 2 + size;
     }
     if (type != DHCP_DISCOVER && type != DHCP_REQUEST)

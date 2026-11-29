@@ -8,7 +8,7 @@ Plist::~Plist() {
 }
 
 Plist::Plist(Plist &&other) noexcept
-    : type_(other.type_), failed_(other.failed_), scalar_(other.scalar_), text_(std::move(other.text_)),
+    : type_(other.type_), failed_(other.failed_), unsigned_(other.unsigned_), scalar_(other.scalar_), text_(std::move(other.text_)),
       items_(other.items_), count_(other.count_), capacity_(other.capacity_) {
     other.type_ = Type::Null;
     other.items_ = nullptr;
@@ -34,6 +34,12 @@ Plist Plist::integer(int64_t value) {
     Plist p;
     p.type_ = Type::Int;
     p.scalar_.number = value;
+    return p;
+}
+
+Plist Plist::unsigned_integer(uint64_t value) {
+    Plist p = integer(static_cast<int64_t>(value));
+    p.unsigned_ = true;
     return p;
 }
 
@@ -256,6 +262,8 @@ struct Encoder {
         case Plist::Type::Int: {
             // 1, 2 and 4 byte integers are unsigned; negatives take the signed 8-byte form.
             int64_t value = node.as_int();
+            if (value < 0 && node.is_unsigned())
+                return out.push(0x14) && append_be(out, 0, 8) && append_be(out, static_cast<uint64_t>(value), 8);
             unsigned width = value < 0 ? 8 : width_for(static_cast<uint64_t>(value));
             return out.push(static_cast<uint8_t>(0x10 | log2_width(width))) &&
                    append_be(out, static_cast<uint64_t>(value), width);

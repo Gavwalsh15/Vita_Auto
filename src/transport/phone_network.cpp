@@ -10,6 +10,7 @@
 namespace {
 
 constexpr uint64_t AP_POLL_INTERVAL_US = 100000;
+constexpr int AP_CHANNEL = 6;
 
 bool systemNetwork(WifiNetInfo& info)
 {
@@ -40,17 +41,15 @@ void PhoneNetwork::begin(const WirelessConfig& config, const char* tag)
         vitaLog("%s: on Wi-Fi '%s' at %s; the phone joins that", tag_, net.ssid, net.ip);
         return;
     }
-    if (!config_.wifiAp)
-        return;
     WifiAp::Config ap;
-    ap.ssid = config_.wifiApSsid;
+    ap.ssid = config_.bluetoothName[0] != '\0' ? config_.bluetoothName : "Vita Auto";
     ap.password = config_.wifiApPassword;
-    ap.channel = config_.wifiApChannel;
+    ap.channel = AP_CHANNEL;
     apStarted_ = ap_.begin(ap);
     apFailed_ = !apStarted_;
     nextPollUs_ = 0;
-    vitaLog("%s: %s the access point '%s' (channel %d)", tag_, apStarted_ ? "starting" : "could not start",
-            config_.wifiApSsid, config_.wifiApChannel);
+    vitaLog("%s: not on Wi-Fi; %s the access point '%s' (channel %d)", tag_,
+            apStarted_ ? "starting" : "could not start", ap.ssid, AP_CHANNEL);
 }
 
 void PhoneNetwork::poll()
@@ -78,7 +77,7 @@ bool PhoneNetwork::current(Info& info) const
     if (apUp_) {
         static_cast<WifiNetInfo&>(info) = ap_.netInfo();
         std::snprintf(info.password, sizeof(info.password), "%s", config_.wifiApPassword);
-        info.channel = config_.wifiApChannel;
+        info.channel = AP_CHANNEL;
         info.ownAccessPoint = true;
         return true;
     }

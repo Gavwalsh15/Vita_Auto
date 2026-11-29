@@ -49,6 +49,7 @@ add_executable(vita_auto
     src/app/connection_screen.cpp
     src/app/direct_session.cpp
     src/app/settings.cpp
+    src/common/night_mode.cpp
     src/app/usb_shell_lock.cpp
 
     src/android_auto/aa_direct.cpp
@@ -74,6 +75,7 @@ add_executable(vita_auto
     src/transport/auto_transport.cpp
     src/transport/bt_bootstrap.cpp
     src/transport/bt_stack.cpp
+    src/transport/plugin_watch.cpp
     src/transport/usb_transport.cpp
     src/transport/net_socket.cpp
     src/transport/phone_network.cpp
@@ -98,6 +100,7 @@ target_sources(vita_auto PRIVATE
     src/carplay/bonjour.cpp
     src/carplay/carplay_session.cpp
     src/carplay/carplay_media.cpp
+    src/carplay/buffered_music.cpp
     src/carplay/carplay_input.cpp
 
     src/carplay/core/audio.cpp
@@ -155,6 +158,8 @@ target_link_libraries(vita_auto PRIVATE
     SceAudiodec_stub
     SceAudio_stub
     SceAudioIn_stub
+    SceRtc_stub
+    ScePower_stub
     SceTouch_stub
     SceCtrl_stub
     SceDisplay_stub

@@ -1,4 +1,5 @@
 #include "app/direct_session.h"
+#include "common/night_mode.h"
 #include "app/config.h"
 #include "app/session_watch.h"
 #include "inputs/vita_input.h"
@@ -39,6 +40,7 @@ static volatile int g_directIoErrorDetail = 0;
 static volatile uint32_t g_stopRequested = 0;
 static volatile uint32_t g_canRestart = 1;
 static volatile int g_status = static_cast<int>(Status::WaitingForPhone);
+static volatile uint32_t g_carplayActive = 0;
 
 bool stopRequested()
 {
@@ -154,9 +156,14 @@ bool carplayShouldStop()
 
 int runCarplay()
 {
+    __atomic_store_n(&g_carplayActive, 1u, __ATOMIC_RELEASE);
     carplay::Config config;
     config.wireless = g_settings.wireless;
-    config.audioOffer = g_settings.carplayAudio;
+    config.returnWhenIdle = true;
+    config.audioOnVita = g_settings.audioOnVita;
+    config.bufferedMusic = g_settings.carplayBuffered;
+    config.night = g_settings.night;
+    config.duckPercent = g_settings.duckPercent;
     vitaLog("session: carplay");
     const AppError result = carplay::run(config, &carplayShouldStop);
     recordAppError(result);
@@ -165,15 +172,12 @@ int runCarplay()
 
 int runDirectSession()
 {
-    if (g_settings.carplay)
-        return runCarplay();
     AutoTransport::Options options;
     options.wifiHostOverride = g_settings.host;
     options.usb = g_settings.connection != ConnectionMode::Wireless;
     options.headunitServer = g_settings.connection != ConnectionMode::Usb;
     options.wireless = g_settings.wireless;
-    if (g_settings.connection == ConnectionMode::Usb)
-        options.wireless.bluetooth = false;
+    options.bluetooth = g_settings.connection != ConnectionMode::Usb && UsbTransport::pluginAvailable();
     std::unique_ptr<AutoTransport> transportOwner(new AutoTransport(options));
     AutoTransport& transport = *transportOwner;
     vitaLog("session: connection=%s", connectionModeName(g_settings.connection));
@@ -193,6 +197,12 @@ int runDirectSession()
     packet.reserve(Transport::MAX_TRANSFER_SIZE);
 
     if (!transport.open(&stopRequested)) {
+        if (transport.carplayPhone() && !stopRequested()) {
+            if (!closeTransport(transport))
+                return 1;
+            transportOwner.reset();
+            return runCarplay();
+        }
         recordAppError(transport.lastAppError(), transport.lastError());
         if (!stopRequested())
             vitaLog("DIRECT USB open failed");
@@ -207,6 +217,7 @@ int runDirectSession()
     }
 
     session.setMediaMaxUnacked(transport.mediaMaxUnacked());
+    session.setNight(common::isNight(g_settings.night));
     session.setMediaHandler(
         [&](const android_auto::MediaFrame& frame) {
             if (frame.channel == android_auto::DIRECT_MEDIA_AUDIO_CHANNEL) {
@@ -281,16 +292,11 @@ int runDirectSession()
         return true;
     };
 
+    auto serviceMicrophone = [&]() { return syncMicrophoneCapture() && drainMicrophoneFrames(); };
+
     const uint64_t sessionStartedAtUs = sceKernelGetSystemTimeWide();
     const SessionWatch watch{sessionStartedAtUs, ANDROID_AUTO_START_TIMEOUT_US,
                              AppError::AndroidAutoStartTimedOut};
-    // The phone sends no video while nothing on screen changes, and sometimes stops
-    // for good with the link still live. Like open-headunit: once frames have been
-    // missing for a while, ask for video focus; if that does not bring them back and
-    // the user is touching a screen that does not update, release focus and retake
-    // it, which makes the phone restart its video with a keyframe. open-headunit
-    // measured the plain request as having no effect and the cycle as the one thing
-    // that works, and spaces the release and the regain so the phone sees two events.
     constexpr uint64_t VIDEO_IDLE_US = 10000000;
     constexpr uint64_t VIDEO_FOCUS_RETRY_US = 2000000;
     constexpr uint64_t VIDEO_CYCLE_AFTER_US = 12000000;
@@ -306,6 +312,7 @@ int runDirectSession()
     video::InputMark inputMark;
     uint64_t lastFocusCycleUs = 0;
     uint64_t focusRegainAtUs = 0;
+    uint64_t nextNightCheckUs = 0;
     while (!stopRequested() && transport.connected() &&
            session.state() != android_auto::DirectState::Error)
     {
@@ -315,12 +322,20 @@ int runDirectSession()
             recordAppError(verdict.error, verdict.detail);
             break;
         }
+        if (loopNowUs >= nextNightCheckUs) {
+            nextNightCheckUs = loopNowUs + 1000000;
+            if (!session.setNight(common::isNight(g_settings.night))) {
+                recordAppError(AppError::AndroidAutoSessionFailed, session.lastError());
+                break;
+            }
+        }
+        mediaAudio.setDucked(session.guidanceActive(), g_settings.duckPercent);
         if (focusRegainAtUs != 0 && loopNowUs >= focusRegainAtUs) {
             focusRegainAtUs = 0;
             vitaLog("direct-usb: retaking video focus to finish the cycle");
             if (!session.sendVideoFocus(true)) {
                 recordAppError(AppError::AndroidAutoSessionFailed, session.lastError());
-                vitaLog("direct-usb: video focus request failed");
+                vitaLog("direct-usb: video focus retake failed");
                 break;
             }
         }
@@ -370,10 +385,8 @@ int runDirectSession()
         inputMark.begin();
         inputs::setReady(session.inputReady());
 
-        if (!syncMicrophoneCapture() || !drainMicrophoneFrames()) {
-            vitaLog("direct-usb: microphone capture/send failed");
+        if (!serviceMicrophone())
             break;
-        }
 
         if (!inputs::drain(session)) {
             recordAppError(AppError::InputSendFailed, session.lastError());
@@ -466,10 +479,8 @@ int runDirectSession()
 
         // A microphone request is delivered by session.feed(). Start/stop the
         // blocking capture worker before sleeping for more USB input.
-        if (!syncMicrophoneCapture() || !drainMicrophoneFrames()) {
-            vitaLog("direct-usb: microphone capture/send failed");
+        if (!serviceMicrophone())
             break;
-        }
 
         // Flush media ACKs and protocol responses from session.feed; touch was sent at the start of this iteration.
         if (!flushDirectSessionOutbound(transport, session)) {
@@ -572,6 +583,7 @@ bool start(const Settings& settings)
     Transport::setWakeHandler(nullptr);
     __atomic_store_n(&g_stopRequested, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_status, static_cast<int>(Status::WaitingForPhone), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_carplayActive, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_directIoError, static_cast<int>(AppError::None), __ATOMIC_RELEASE);
     __atomic_store_n(&g_directIoErrorDetail, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_directIoFinished, 0u, __ATOMIC_RELEASE);
@@ -616,14 +628,17 @@ bool start(const Settings& settings)
 
 void requestStop()
 {
-    // Do not call bridge exports here: cancellation can precede bridge loading.
-    // The owner checks this during enumeration and after its bounded USB waits.
     __atomic_store_n(&g_stopRequested, 1u, __ATOMIC_RELEASE);
 }
 
 Status status()
 {
     return static_cast<Status>(__atomic_load_n(&g_status, __ATOMIC_ACQUIRE));
+}
+
+bool carplayActive()
+{
+    return __atomic_load_n(&g_carplayActive, __ATOMIC_ACQUIRE) != 0;
 }
 
 bool canRestart()

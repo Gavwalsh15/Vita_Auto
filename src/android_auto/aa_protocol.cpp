@@ -1,5 +1,7 @@
 #include "android_auto/aa_protocol.h"
 
+#include "common/byte_order.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -13,20 +15,6 @@ constexpr uint8_t FRAME_LAST = 0x02;
 constexpr uint8_t FRAME_BULK = FRAME_FIRST | FRAME_LAST;
 constexpr size_t EXTENDED_HEADER_SIZE = 8;
 
-uint32_t readU32(const uint8_t* data)
-{
-    return (static_cast<uint32_t>(data[0]) << 24) |
-           (static_cast<uint32_t>(data[1]) << 16) |
-           (static_cast<uint32_t>(data[2]) << 8) |
-           static_cast<uint32_t>(data[3]);
-}
-
-}
-
-uint16_t readBe16(const uint8_t* data)
-{
-    return (static_cast<uint16_t>(data[0]) << 8) |
-           static_cast<uint16_t>(data[1]);
 }
 
 void writeBe16(std::vector<uint8_t>& output, uint16_t value)
@@ -118,9 +106,9 @@ std::vector<Frame> FrameParser::push(
         if (available < headerSize)
             break;
 
-        const uint16_t bodyLength = readBe16(head + 2);
+        const uint16_t bodyLength = common::readBe16(head + 2);
         const uint32_t totalSize = frameType == FRAME_FIRST
-            ? readU32(head + 4)
+            ? common::readBe32(head + 4)
             : bodyLength;
         if (bodyLength == 0 ||
             (frameType == FRAME_FIRST &&
@@ -174,7 +162,7 @@ std::vector<Frame> FrameParser::push(
             frame.channel = channel;
             frame.flags = flags;
             frame.encrypted = false;
-            frame.messageId = readBe16(body);
+            frame.messageId = common::readBe16(body);
             frame.rxFirstCompletedAtUs = frameRxFirstCompletedAtUs;
             frame.rxLastCompletedAtUs = frameRxLastCompletedAtUs;
             frame.payload.assign(body + sizeof(uint16_t), body + bodyLength);
@@ -226,7 +214,7 @@ std::vector<Frame> FrameParser::push(
             frame.channel = channel;
             frame.flags = messageBits | FRAME_BULK;
             frame.encrypted = false;
-            frame.messageId = readBe16(fragment.payload.data());
+            frame.messageId = common::readBe16(fragment.payload.data());
             frame.rxFirstCompletedAtUs = fragment.rxFirstCompletedAtUs;
             frame.rxLastCompletedAtUs = fragment.rxLastCompletedAtUs;
             frame.payload.assign(

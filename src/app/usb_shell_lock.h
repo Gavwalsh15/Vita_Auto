@@ -8,7 +8,6 @@ namespace app {
 class UsbShellLock {
 public:
     bool acquire();
-    // Keep shell USB handling suppressed on the disconnected screen.
     bool releaseHome();
     bool release();
     AppError lastError() const { return error_; }

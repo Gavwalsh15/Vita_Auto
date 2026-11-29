@@ -3,7 +3,6 @@
 #include "carplay/core/media.h"
 #include "carplay/core/rtsp.h"
 
-#include "carplay/audio_offer.h"
 
 namespace carplay {
 
@@ -16,7 +15,6 @@ extern const char HID_KNOB[];
 extern const char HID_MEDIA[];
 extern const char HID_TELEPHONY[];
 
-// What this receiver tells the phone about itself in /info.
 struct InfoConfig {
     const char* name = "Vita Auto";
     const char* model = "VitaAuto";
@@ -28,7 +26,8 @@ struct InfoConfig {
     uint32_t height = 720;
     uint32_t widthMm = 110; // The Vita's 5 inch panel
     uint32_t maxFps = 30;
-    AudioOffer audioOffer = AudioOffer::Full;
+    bool bufferedMusic = false;
+    bool audioOnVita = true;
 };
 
 core::Plist buildInfo(const InfoConfig& config);
@@ -44,8 +43,7 @@ public:
             core::SessionMedia& media, core::MediaHost& host)
         : config_(config), security_(security), media_(media), host_(host) {}
 
-    // Bytes from the control connection in, response bytes appended to out.
-    // False: close the connection (protocol error).
+    // False: protocol error, close the connection.
     bool feed(const uint8_t* data, size_t length, core::Bytes& out);
 
     unsigned requests() const { return requests_; }
@@ -53,6 +51,7 @@ public:
     // The phone sent "disableBluetooth": it considers the Wi-Fi session the link now
     // and expects the accessory to drop its Bluetooth connection to it.
     bool bluetoothDisableRequested() const { return bluetoothDisableRequested_; }
+    bool audioDucked() const { return audioDucked_; }
 
 private:
     int handle(const core::RtspRequest& request, core::Bytes& body, const char*& contentType);
@@ -69,6 +68,7 @@ private:
     core::Bytes encrypted_;
     bool tunnelOpen_ = false;
     bool bluetoothDisableRequested_ = false;
+    bool audioDucked_ = false;
     unsigned requests_ = 0;
     uint32_t openStreams_ = 0;
     char lastPath_[64] = {};

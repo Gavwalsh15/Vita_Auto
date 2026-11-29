@@ -26,6 +26,7 @@ vita_auto_usb:
         - ksceVitaAutoUsbReadWaitTimed: 0xA0A00010
         - ksceVitaAutoUsbStop: 0xA0A00011
         - ksceVitaAutoUsbDrainReads: 0xA0A00012
+        - ksceVitaAutoUsbGetChargeResult: 0xA0A00013
         - ksceVitaAutoBtStart: 0xA0A00021
         - ksceVitaAutoBtStop: 0xA0A00022
         - ksceVitaAutoBtReadWaitTimed: 0xA0A00023
@@ -39,6 +40,7 @@ vita_auto_usb:
         - ksceVitaAutoBtConnectState: 0xA0A0002F
         - ksceVitaAutoBtSetOptions: 0xA0A00030
         - ksceVitaAutoBtDisconnect: 0xA0A00031
+        - ksceVitaAutoBtConnect: 0xA0A00032
         - ksceVitaAutoApStart: 0xA0A00040
         - ksceVitaAutoApStop: 0xA0A00041
         - ksceVitaAutoApKeepAlive: 0xA0A00042

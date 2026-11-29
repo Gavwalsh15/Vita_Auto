@@ -12,7 +12,7 @@
 namespace {
 
 constexpr uint64_t HANDSHAKE_TIMEOUT_US = 20000000;
-// Once the Wi-Fi details are sent, the phone may confirm or just connect.
+constexpr uint32_t BT_OPTIONS = VITA_AUTO_BT_OPTION_RFCOMM | VITA_AUTO_BT_OPTION_IAP2_CLIENT;
 constexpr uint64_t INFO_SETTLE_US = 6000000;
 constexpr size_t READ_CHUNK = 512;
 // After a failed send, wait before claiming the stream and sending again.
@@ -20,20 +20,10 @@ constexpr uint64_t SEND_RETRY_US = 3000000;
 // ksceBtSendSpp has no Serial Port connection to write to: the phone is linked
 // but has not opened the Android Auto channel (yet).
 constexpr int BT_ERROR_NO_SPP_CONNECTION = static_cast<int>(0x802F0703u);
-// Checking again is cheap, so look often while waiting for the channel.
 constexpr uint64_t CHANNEL_RETRY_US = 1000000;
 constexpr uint64_t RESEND_US = 2500000;
-// After the phone has the Wi-Fi details, how long to wait for its TCP
-// connection before starting the handshake over on the same link.
 constexpr uint64_t WIFI_CONNECT_TIMEOUT_US = 30000000;
 
-// Wireless Android Auto bootstrap messages: a 16-bit big-endian payload length
-// and message type, then a protobuf payload. The ids, field numbers, enum
-// values and the order (head unit sends WifiStartRequest first, the phone asks
-// for WifiInfoRequest, the head unit answers with WifiInfoResponse) match the
-// open-source WirelessAndroidAutoDongle project's .proto files and RFCOMM code.
-// Still unconfirmed against a real phone: the BSSID text format. (The port is
-// whatever WifiStartRequest says, so any free port works.)
 constexpr uint16_t MSG_WIFI_START_REQUEST = 1;  // HU -> phone: ip, port
 constexpr uint16_t MSG_WIFI_INFO_REQUEST = 2;   // phone -> HU
 constexpr uint16_t MSG_WIFI_INFO_RESPONSE = 3;  // HU -> phone: ssid, key, bssid
@@ -148,10 +138,11 @@ void logBytes(const char* prefix, const uint8_t* data, size_t size)
 
 } // namespace
 
-bool BtBootstrap::begin(const char* name, const char* recoverOriginal)
+bool BtBootstrap::begin(const char* name, const char* recoverOriginal, const uint32_t lastPhone[2])
 {
     end();
-    if (!stack_.enable("bt-bootstrap", name, recoverOriginal, VITA_AUTO_BT_OPTION_RFCOMM)) {
+    stack_.setReconnect(lastPhone);
+    if (!stack_.enable("bt-bootstrap", name, recoverOriginal, BT_OPTIONS)) {
         state_ = State::Failed;
         wireless_status::publish(Progress::Failed, -1);
         return false;
@@ -184,6 +175,13 @@ void BtBootstrap::handOff()
     wireless_status::publish(Progress::Off);
     state_ = State::Done;
     vitaLog("bt-bootstrap: phone on Wi-Fi; keeping Bluetooth up for the session");
+}
+
+void BtBootstrap::detach()
+{
+    stack_.detach();
+    resetHandshake();
+    state_ = State::Idle;
 }
 
 void BtBootstrap::end()
@@ -283,6 +281,7 @@ void BtBootstrap::handleMessage(uint16_t type, const uint8_t* payload, size_t si
             state_ = State::Done;
             wireless_status::publish(Progress::WaitingForWifi);
             vitaLog("bt-bootstrap: phone acknowledged; waiting for its Wi-Fi connection");
+            stack_.rememberPeer();
         }
         break;
     }
@@ -465,6 +464,19 @@ BtBootstrap::State BtBootstrap::poll(
         if (wireless_status::progress() != Progress::SendFailed)
             wireless_status::publish(Progress::Waiting);
         return state_;
+    }
+    if (state_ == State::Iphone)
+        return state_;
+
+    if (state_ == State::WaitingForPhone && info.iap2Installed) {
+        if (info.iap2Milestones & VITA_AUTO_IAP2_SERVICE) {
+            state_ = State::Iphone;
+            vitaLog("bt-bootstrap: the phone is an iPhone; starting CarPlay");
+            stack_.rememberPeer();
+            return state_;
+        }
+        if (!(info.iap2Milestones & VITA_AUTO_IAP2_NO_SERVICE))
+            return state_;
     }
     if (state_ == State::WaitingForPhone) {
         beginHandshake(net, port, nowUs);

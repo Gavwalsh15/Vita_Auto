@@ -29,17 +29,13 @@ public:
     Bonjour(const Bonjour&) = delete;
     Bonjour& operator=(const Bonjour&) = delete;
 
-    // localIp: the Vita's address on the phone's network (dotted).
     bool begin(const char* localIp, const Service& service);
     void end();
 
-    // Starts (or restarts) announcing and looking for the phone's control service.
     void arm(uint64_t nowUs);
-    // Announces, answers questions, sends the occasional query, reads answers and
-    // starts the request when the phone's service turns up. Never blocks.
+    // Never blocks.
     void service(uint64_t nowUs);
 
-    // The phone answered the connect request with a 2xx status.
     bool accepted() const { return __atomic_load_n(&accepted_, __ATOMIC_ACQUIRE) != 0; }
 
 private:
@@ -78,10 +74,10 @@ private:
     uint64_t nextInstanceQueryUs_ = 0;
     uint64_t nextAnnounceUs_ = 0;
     uint32_t announcesLeft_ = 0;
-    uint32_t queries_ = 0;             // for the log only
+    uint32_t queries_ = 0;
     uint32_t answers_ = 0;
     uint32_t questions_ = 0;
-    uint32_t traced_ = 0;              // packets written to the log so far
+    uint32_t traced_ = 0;
 
     SceUID thread_ = -1;
     uint32_t probeAddress_ = 0;        // network byte order

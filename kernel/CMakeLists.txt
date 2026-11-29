@@ -39,6 +39,7 @@ target_link_libraries(vita_auto_usb_kernel PRIVATE
     SceModulemgrForKernel_363_stub
     SceIofilemgrForDriver_stub
     taihenForKernel_stub
+    taihenModuleUtils_stub
 )
 
 vita_create_self(

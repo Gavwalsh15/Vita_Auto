@@ -17,6 +17,7 @@ public:
         WaitingForPhone,
         Handshaking,
         Done,
+        Iphone,
         Failed
     };
 
@@ -25,9 +26,10 @@ public:
 
     ~BtBootstrap() { end(); }
 
-    bool begin(const char* name, const char* recoverOriginal);
+    bool begin(const char* name, const char* recoverOriginal, const uint32_t lastPhone[2]);
     State poll(const WifiNetInfo& net, uint16_t port, const char* password);
     void handOff();
+    void detach();
 
     void end();
 

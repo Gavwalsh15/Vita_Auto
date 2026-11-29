@@ -1,5 +1,7 @@
 #include "rtsp.h"
 
+#include "common/byte_order.h"
+
 namespace carplay::core {
 
 namespace {
@@ -11,23 +13,9 @@ bool append_text(Bytes &out, const char *text) {
 }
 
 bool append_decimal(Bytes &out, uint64_t value) {
-    char digits[24];
-    int count = 0;
-    // Repeated subtraction of powers of ten: no 64-bit division helper needed.
-    static const uint64_t kPowers[] = {10000000000000000000ull, 1000000000000000000ull, 100000000000000000ull,
-                                       10000000000000000ull, 1000000000000000ull, 100000000000000ull,
-                                       10000000000000ull, 1000000000000ull, 100000000000ull, 10000000000ull,
-                                       1000000000ull, 100000000ull, 10000000ull, 1000000ull, 100000ull, 10000ull,
-                                       1000ull, 100ull, 10ull, 1ull};
-    for (uint64_t power : kPowers) {
-        char digit = '0';
-        while (value >= power) {
-            value -= power;
-            ++digit;
-        }
-        if (digit != '0' || count || power == 1) digits[count++] = digit;
-    }
-    return out.append(reinterpret_cast<const uint8_t *>(digits), static_cast<size_t>(count));
+    char digits[21];
+    const size_t count = common::formatDecimal(value, digits);
+    return out.append(reinterpret_cast<const uint8_t *>(digits), count);
 }
 
 bool copy_field(const uint8_t *begin, const uint8_t *end, char *field, size_t capacity) {

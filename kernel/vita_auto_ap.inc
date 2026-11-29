@@ -6,9 +6,11 @@
 
 #define AP_ALLOC_AT          0x2954 // (adapter, size) -> command node
 #define AP_ENQUEUE_AT        0x2db4 // (adapter, node, opcode, body length)
+#define AP_FREE_AT           0x2a18 // (adapter, node): clears the node and frees its buffers
 #define AP_RESPONSE_AT       0x1cd4 // (adapter, message, ...): responses and events
 #define AP_NODE_CMDBUF       4      // node -> command buffer (SDIO header first)
 #define AP_NODE_PAYLOAD      8      // node -> body, cmdbuf + 0xc
+#define AP_NODE_CALLBACK     0x18
 #define AP_CMDBUF_BSS        9      // high byte of seq_num
 #define AP_BSS_UAP           0x10   // bss_num 0, bss_type 1 (uAP)
 #define AP_STAMP_SPINS       2000   // Rewrites that outrun the send worker
@@ -18,6 +20,7 @@
 #define AP_POOL_STRIDE       0x38
 #define AP_POOL_SLOTS        8
 #define AP_ALLOC_TRIES       20     // x AP_POLL_US / 10 while the pool is full
+#define AP_CMDBUF_OPCODE     4      // SDIO header, then the host command code
 
 // Data path: the driver context is SceWlanBt seg1 + 0x240; SceNetPs' driver struct is at context + 0x630 (+0x6c points back).
 #define AP_MODULE_NID        0x94fa8830 // SceWlanBt of firmware 3.65
@@ -68,6 +71,8 @@
 
 #define AP_ADAPTER_WAIT_US   60000000
 #define AP_SETTLE_US         10000000
+#define AP_QUIET_US          500000   // Driver idle this long before our first command
+#define AP_QUIET_MAX_US      8000000
 #define AP_REPLY_WAIT_US     3000000
 #define AP_POLL_US           100000
 #define AP_RING_SIZE         32
@@ -76,6 +81,7 @@
 typedef int (*ApGuardFn)(void *guard);
 typedef void *(*ApAllocFn)(void *adapter, int size);
 typedef int (*ApEnqueueFn)(void *adapter, void *node, int opcode, int length);
+typedef void (*ApFreeFn)(void *adapter, void *node);
 
 typedef struct ApMessage {
     uint16_t type;
@@ -98,6 +104,7 @@ static SceUID g_apWorker = -1;
 
 static ApAllocFn g_apAlloc;
 static ApEnqueueFn g_apEnqueue;
+static ApFreeFn g_apFree;
 // Kept across starts: once the station goes quiet the driver issues no command for the hooks to catch. SceWlanBt never unloads.
 static void *volatile g_apAdapter;
 static tai_hook_ref_t g_apEnqueueRef;
@@ -289,6 +296,17 @@ static uint32_t apPendingCommand(void)
     return *(volatile uint32_t *)((uint8_t *)g_apAdapter + AP_ADAPTER_PENDING);
 }
 
+static int apDriverBusy(void)
+{
+    if (apPendingCommand() != 0)
+        return 1;
+    for (int i = 0; i < AP_POOL_SLOTS; i++) {
+        if (*(volatile uint32_t *)((uint8_t *)g_apAdapter + AP_ADAPTER_POOL + i * AP_POOL_STRIDE) != 0)
+            return 1;
+    }
+    return 0;
+}
+
 static void apSnapshotPool(void)
 {
     uint32_t mask = 0;
@@ -325,13 +343,16 @@ static int apCommand(int opcode, const uint8_t *body, int length, int whileStopp
     if (cmdbuf == NULL || payload == NULL) {
         g_apCommandFailure = -3;
         apSnapshotPool();
+        g_apFree(g_apAdapter, node);
         return -3;
     }
     if (length > 0)
         memcpy(payload, body, length);
+    *(ApFreeFn *)(node + AP_NODE_CALLBACK) = g_apFree;
     apDrain(0);
     g_apEnqueue(g_apAdapter, node, opcode, length);
-    for (int i = 0; i < AP_STAMP_SPINS; i++)
+    for (int i = 0; i < AP_STAMP_SPINS &&
+                    *(uint8_t *volatile *)(node + AP_NODE_CMDBUF) == cmdbuf; i++)
         ((volatile uint8_t *)cmdbuf)[AP_CMDBUF_BSS] = AP_BSS_UAP;
 
     for (waitedUs = 0; waitedUs < AP_REPLY_WAIT_US; waitedUs += AP_POLL_US / 10) {
@@ -497,7 +518,7 @@ static int apHook(void)
     SceUID modid;
     uintptr_t seg0;
     uintptr_t seg1;
-    static const uint32_t entries[] = { AP_ALLOC_AT, AP_ENQUEUE_AT, AP_RESPONSE_AT };
+    static const uint32_t entries[] = { AP_ALLOC_AT, AP_ENQUEUE_AT, AP_FREE_AT, AP_RESPONSE_AT };
 
     if (apFindWlan(&modid, &seg0, &seg1) < 0) {
         apFail(VITA_AUTO_AP_FAILURE_NO_MODULE, 0);
@@ -511,6 +532,7 @@ static int apHook(void)
     }
     g_apAlloc = (ApAllocFn)((seg0 + AP_ALLOC_AT) | 1);
     g_apEnqueue = (ApEnqueueFn)((seg0 + AP_ENQUEUE_AT) | 1);
+    g_apFree = (ApFreeFn)((seg0 + AP_FREE_AT) | 1);
     if (apHookOffset(&g_apEnqueueHook, &g_apEnqueueRef, modid, AP_ENQUEUE_AT,
                      (const void *)apEnqueueHook) < 0 ||
         apHookOffset(&g_apResponseHook, &g_apResponseRef, modid, AP_RESPONSE_AT,
@@ -552,6 +574,14 @@ static int apWorkerMain(SceSize args, void *argp)
         }
     }
     
+    for (uint64_t waitedUs = 0, quietUs = 0; quietUs < AP_QUIET_US && waitedUs < AP_QUIET_MAX_US;
+         waitedUs += AP_POLL_US) {
+        if (apShouldStop())
+            return 0;
+        quietUs = apDriverBusy() ? 0 : quietUs + AP_POLL_US;
+        ksceKernelDelayThread(AP_POLL_US);
+    }
+
     if (g_apBssActive) {
         apStopBss();
         if (apShouldStop())
@@ -712,6 +742,16 @@ static int apGetInfo(VitaAutoApInfo *userInfo)
     info.commandFailure = g_apCommandFailure;
     info.poolMask = g_apPoolMask;
     info.pendingAtFail = g_apPendingAtFail;
+    if (g_apAdapter != NULL) {
+        for (int i = 0; i < AP_POOL_SLOTS; i++) {
+            const volatile uint8_t *cmdbuf = *(const volatile uint8_t *const volatile *)
+                ((uint8_t *)g_apAdapter + AP_ADAPTER_POOL + i * AP_POOL_STRIDE);
+            if (cmdbuf == NULL)
+                continue;
+            info.poolNow |= 1u << i;
+            info.poolOpcodes[i] = (uint16_t)(cmdbuf[AP_CMDBUF_OPCODE] | (cmdbuf[AP_CMDBUF_OPCODE + 1] << 8));
+        }
+    }
     info.stopResult = g_apStopResult;
     info.stopPending = g_apStopPending;
     return ksceKernelMemcpyKernelToUser(userInfo, &info, sizeof(info));

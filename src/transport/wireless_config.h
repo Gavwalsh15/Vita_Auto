@@ -18,13 +18,9 @@ struct WifiNetInfo {
 };
 
 struct WirelessConfig {
-    bool bluetooth = true; // False: Bluetooth start is off
     char bluetoothName[32] = "Vita Auto";
     char recoverDeviceName[64] = {};
-    // Password of the Wi-Fi network the Vita is on, sent to the phone.
     char wifiPassword[64] = {};
-    bool wifiAp = false;
-    char wifiApSsid[33] = "Vita Auto";
     char wifiApPassword[64] = "vitaauto";
-    int wifiApChannel = 6;
+    uint32_t lastPhone[2] = {}; // SceBt address words of the phone to call at launch; zero: none
 };

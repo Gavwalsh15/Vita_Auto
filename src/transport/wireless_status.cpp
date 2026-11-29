@@ -9,6 +9,7 @@ volatile int g_progress = 0;
 volatile int g_failureStage = 0;
 volatile int g_nameState = 0;
 int g_nameSeq = 0;
+uint64_t g_phone = 0;
 char g_originalName[64] = {};
 } // namespace
 
@@ -16,6 +17,19 @@ void publish(Progress progress, int failureStage)
 {
     __atomic_store_n(&g_failureStage, failureStage, __ATOMIC_RELAXED);
     __atomic_store_n(&g_progress, static_cast<int>(progress), __ATOMIC_RELEASE);
+}
+
+void publishPhone(uint32_t mac0, uint32_t mac1)
+{
+    __atomic_store_n(&g_phone, (static_cast<uint64_t>(mac1) << 32) | mac0, __ATOMIC_RELEASE);
+}
+
+bool phone(uint32_t& mac0, uint32_t& mac1)
+{
+    const uint64_t packed = __atomic_load_n(&g_phone, __ATOMIC_ACQUIRE);
+    mac0 = static_cast<uint32_t>(packed);
+    mac1 = static_cast<uint32_t>(packed >> 32);
+    return packed != 0;
 }
 
 // One writer (the bootstrap), one reader (the UI thread). The sequence number

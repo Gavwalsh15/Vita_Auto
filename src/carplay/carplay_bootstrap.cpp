@@ -31,6 +31,8 @@ constexpr uint32_t SESSION_WAIT_US = 2000;
 constexpr uint32_t IDLE_WAIT_US = 20000;
 constexpr uint64_t BT_DROP_GRACE_US = 2000000;
 constexpr uint16_t AIRPLAY_PORT = 7000;
+constexpr uint64_t IDLE_RETURN_US = 10000000;
+constexpr uint64_t PIPE_SILENT_US = 5000000;
 
 int64_t nowMs() { return static_cast<int64_t>(sceKernelGetSystemTimeWide() / 1000); }
 
@@ -53,6 +55,7 @@ private:
     void dropEndpoint(const char* why);
     void pumpEndpoint();
     void logMilestones(const VitaAutoBtInfo& info);
+    void logSilentPipe(const VitaAutoBtInfo& info);
 
     Config config_;
     bool netHeld_ = false;
@@ -76,6 +79,8 @@ private:
     std::vector<uint8_t> tx_;
     uint32_t rxBytes_ = 0;
     bool handoffLogged_ = false;
+    uint64_t pipeUpUs_ = 0;
+    bool silenceLogged_ = false;
 };
 
 // The network the phone is told to join. Our own access point when the Vita has
@@ -100,7 +105,7 @@ bool Orchestrator::bringUpNetwork(bool (*cancelled)())
     if (!network_.current(net)) {
         apFailed_ = network_.accessPointFailed();
         if (!apFailed_)
-            vitaLog("carplay: the Vita is not on Wi-Fi and its access point is off; nothing to hand the phone");
+            vitaLog("carplay: the Vita is not on Wi-Fi and has no access point up; nothing to hand the phone");
         return false;
     }
     std::snprintf(handoff_.ip, sizeof(handoff_.ip), "%s", net.ip);
@@ -139,6 +144,7 @@ bool Orchestrator::begin(bool (*cancelled)())
     // The iAP2 client needs the RFCOMM fix and the service search patch, which
     // the plugin applies for these options.
     const uint32_t btOptions = VITA_AUTO_BT_OPTION_RFCOMM | VITA_AUTO_BT_OPTION_IAP2_CLIENT;
+    stack_.setReconnect(config_.wireless.lastPhone);
     if (!stack_.enable("carplay", config_.wireless.bluetoothName, config_.wireless.recoverDeviceName, btOptions) ||
         !bringUpNetwork(cancelled)) {
         wireless_status::publish(wireless_status::Progress::Failed, -1);
@@ -148,7 +154,10 @@ bool Orchestrator::begin(bool (*cancelled)())
 
     SessionConfig sessionConfig;
     sessionConfig.handoff = handoff_;
-    sessionConfig.audioOffer = config_.audioOffer;
+    sessionConfig.bufferedMusic = config_.bufferedMusic;
+    sessionConfig.audioOnVita = config_.audioOnVita;
+    sessionConfig.night = config_.night;
+    sessionConfig.duckPercent = config_.duckPercent;
     std::snprintf(sessionConfig.statePath, sizeof(sessionConfig.statePath), "%s/pairing.bin",
                   config_.dataDirectory);
     session_.reset(new Session(sessionConfig, authenticator_));
@@ -236,7 +245,24 @@ void Orchestrator::startEndpoint()
     }
     rxBytes_ = 0;
     handoffLogged_ = false;
+    pipeUpUs_ = sceKernelGetSystemTimeWide();
+    silenceLogged_ = false;
     vitaLog("carplay: iAP2 pipe up; link started (accessory side)");
+    stack_.rememberPeer();
+}
+
+void Orchestrator::logSilentPipe(const VitaAutoBtInfo& info)
+{
+    if (!endpoint_ || rxBytes_ != 0 || silenceLogged_ ||
+        sceKernelGetSystemTimeWide() - pipeUpUs_ < PIPE_SILENT_US)
+        return;
+    silenceLogged_ = true;
+    vitaLog("carplay: no iAP2 reply from the iPhone: its credits %d, from it %u frames %u B, to it %u B "
+            "(%u B waiting), %u PDUs dropped, %u truncated, last mux command 0x%02x",
+            static_cast<int>(info.iap2TxCredits), static_cast<unsigned>(info.iap2RxFrames),
+            static_cast<unsigned>(info.iap2RxBytes), static_cast<unsigned>(info.iap2TxBytes),
+            static_cast<unsigned>(tx_.size()), static_cast<unsigned>(info.iap2RingDropped),
+            static_cast<unsigned>(info.iap2Truncated), static_cast<unsigned>(info.iap2LastMcc));
 }
 
 void Orchestrator::dropEndpoint(const char* why)
@@ -318,10 +344,12 @@ void Orchestrator::serviceBluetooth(const VitaAutoBtInfo& info)
     else if (!pipeNow && endpoint_)
         dropEndpoint("link ended");
     pumpEndpoint();
+    logSilentPipe(info);
 }
 
 void Orchestrator::run(bool (*cancelled)())
 {
+    uint64_t lastActiveUs = sceKernelGetSystemTimeWide();
     while (!cancelled()) {
         VitaAutoBtInfo info{};
         const BtStack::Status status = stack_.poll(info);
@@ -366,11 +394,16 @@ void Orchestrator::run(bool (*cancelled)())
                                                   : wireless_status::Progress::Waiting);
 
         serviceBluetooth(info);
-        dropBluetoothWhenDone(info, sceKernelGetSystemTimeWide());
+        const uint64_t nowUs = sceKernelGetSystemTimeWide();
+        if (info.peerValid || session_->phoneConnected())
+            lastActiveUs = nowUs;
+        else if (config_.returnWhenIdle && nowUs - lastActiveUs >= IDLE_RETURN_US) {
+            vitaLog("carplay: the iPhone has gone; waiting for any phone again");
+            return;
+        }
+        dropBluetoothWhenDone(info, nowUs);
         bonjour_.service(sceKernelGetSystemTimeWide());
         network_.poll();
-        // The pipe read above already slept when a pipe is up; otherwise this
-        // is where the loop waits.
         session_->service(endpoint_ ? SESSION_WAIT_US : IDLE_WAIT_US);
     }
 }
@@ -388,6 +421,7 @@ app::AppError run(const Config& config, bool (*cancelled)())
                                                 : app::AppError::CarplayStartFailed;
     }
     orchestrator.run(cancelled);
+    vitaLog("carplay: stopping");
     orchestrator.end();
     return app::AppError::None;
 }

@@ -38,7 +38,6 @@ std::vector<uint8_t> encodeFrame(
     const std::vector<uint8_t>& payload
 );
 
-uint16_t readBe16(const uint8_t* data);
 void writeBe16(std::vector<uint8_t>& out, uint16_t value);
 
 class FrameParser {

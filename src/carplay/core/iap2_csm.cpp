@@ -1,15 +1,10 @@
 #include "iap2_csm.h"
 
+#include "common/byte_order.h"
+
 namespace carplay::core {
 
 namespace {
-
-uint16_t read_u16(const uint8_t *bytes) { return static_cast<uint16_t>((bytes[0] << 8) | bytes[1]); }
-
-void put_u16(uint8_t *out, uint16_t value) {
-    out[0] = static_cast<uint8_t>(value >> 8);
-    out[1] = static_cast<uint8_t>(value);
-}
 
 } // namespace
 
@@ -17,14 +12,14 @@ bool CsmGroup::add(uint16_t id, const uint8_t *payload, size_t length) {
     if (!ok_) return false;
     if (bytes_.size() + kCsmParamHeaderBytes + length > kCsmMaxFrameBytes - kCsmHeaderBytes) return ok_ = false;
     uint8_t header[kCsmParamHeaderBytes];
-    put_u16(header, static_cast<uint16_t>(kCsmParamHeaderBytes + length));
-    put_u16(header + 2, id);
+    common::writeBe16(header, static_cast<uint16_t>(kCsmParamHeaderBytes + length));
+    common::writeBe16(header + 2, id);
     return ok_ = bytes_.append(header, sizeof header) && bytes_.append(payload, length);
 }
 
 bool CsmGroup::add_u16(uint16_t id, uint16_t value) {
     uint8_t bytes[2];
-    put_u16(bytes, value);
+    common::writeBe16(bytes, value);
     return add(id, bytes, sizeof bytes);
 }
 
@@ -42,7 +37,7 @@ bool CsmGroup::add_u16_list(uint16_t id, const uint16_t *values, size_t count) {
     Bytes payload;
     for (size_t i = 0; i < count; ++i) {
         uint8_t be[2];
-        put_u16(be, values[i]);
+        common::writeBe16(be, values[i]);
         if (!payload.append(be, sizeof be)) return ok_ = false;
     }
     return add(id, payload.data(), payload.size());
@@ -56,9 +51,9 @@ bool CsmGroup::add_group(uint16_t id, const CsmGroup &group) {
 bool CsmBuilder::finish(Bytes &frame) const {
     if (!ok()) return false;
     uint8_t header[kCsmHeaderBytes];
-    put_u16(header, kCsmStart);
-    put_u16(header + 2, static_cast<uint16_t>(kCsmHeaderBytes + bytes().size()));
-    put_u16(header + 4, message_id_);
+    common::writeBe16(header, kCsmStart);
+    common::writeBe16(header + 2, static_cast<uint16_t>(kCsmHeaderBytes + bytes().size()));
+    common::writeBe16(header + 4, message_id_);
     Bytes out;
     if (!out.append(header, sizeof header) || !out.append(bytes().data(), bytes().size())) return false;
     frame = std::move(out);
@@ -67,9 +62,9 @@ bool CsmBuilder::finish(Bytes &frame) const {
 
 bool CsmFrame::next_param(size_t &cursor, CsmParam &param) const {
     if (cursor + kCsmParamHeaderBytes > body.size()) return false;
-    uint16_t length = read_u16(body.data() + cursor);
+    uint16_t length = common::readBe16(body.data() + cursor);
     if (length < kCsmParamHeaderBytes || length > body.size() - cursor) return false;
-    param.id = read_u16(body.data() + cursor + 2);
+    param.id = common::readBe16(body.data() + cursor + 2);
     param.payload = body.data() + cursor + kCsmParamHeaderBytes;
     param.length = length - kCsmParamHeaderBytes;
     cursor += length;
@@ -102,14 +97,14 @@ bool CsmParser::next(CsmFrame &frame) {
         size_t available = buffer_.size() - head_;
         if (available < kCsmHeaderBytes) break;
         const uint8_t *start = buffer_.data() + head_;
-        uint16_t length = read_u16(start + 2);
+        uint16_t length = common::readBe16(start + 2);
         if (length < kCsmHeaderBytes) {
             ++head_;
             continue;
         }
         if (available < length) break;
         CsmFrame complete;
-        complete.message_id = read_u16(start + 4);
+        complete.message_id = common::readBe16(start + 4);
         if (!complete.body.assign(start + kCsmHeaderBytes, length - kCsmHeaderBytes)) return false;
         head_ += length;
         frame = std::move(complete);

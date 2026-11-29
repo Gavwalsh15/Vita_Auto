@@ -1,5 +1,7 @@
 #include "screen.h"
 
+#include "common/byte_order.h"
+
 namespace carplay::core {
 
 namespace {
@@ -18,42 +20,27 @@ uint32_t be32(const uint8_t *p) {
            static_cast<uint32_t>(p[3]);
 }
 
-// Unsigned decimal without 64-bit division (no compiler runtime helper needed).
-size_t decimal(uint64_t value, char *out) {
-    static const uint64_t kPowers[] = {10000000000000000000ull, 1000000000000000000ull, 100000000000000000ull,
-                                       10000000000000000ull, 1000000000000000ull, 100000000000000ull,
-                                       10000000000000ull, 1000000000000ull, 100000000000ull, 10000000000ull,
-                                       1000000000ull, 100000000ull, 10000000ull, 1000000ull, 100000ull, 10000ull,
-                                       1000ull, 100ull, 10ull, 1ull};
-    size_t count = 0;
-    for (uint64_t power : kPowers) {
-        char digit = '0';
-        while (value >= power) {
-            value -= power;
-            ++digit;
-        }
-        if (digit != '0' || count || power == 1) out[count++] = digit;
-    }
-    out[count] = 0;
-    return count;
-}
-
 // NTP 32.32 seconds to nanoseconds: whole seconds * 1e9 + fraction * 1e9 / 2^32.
 uint64_t ntp_to_nanos(uint64_t ntp) {
     uint64_t seconds = ntp >> 32, fraction = ntp & 0xffffffffu;
     return seconds * 1000000000ull + ((fraction * 1000000000ull) >> 32);
 }
 
-void put_le32(uint8_t *p, uint32_t v) {
-    for (int i = 0; i < 4; ++i) p[i] = static_cast<uint8_t>(v >> (8 * i));
-}
-
 } // namespace
 
-void screen_stream_key(const uint8_t shared_secret[32], uint64_t connection_id, uint8_t key[32]) {
+static void data_stream_key(const uint8_t shared_secret[32], uint64_t connection_id, const char *label,
+                            uint8_t key[32]) {
     char salt[16 + 21] = "DataStream-Salt";
-    decimal(connection_id, salt + 15);
-    hkdf_sha512(shared_secret, 32, salt, "DataStream-Output-Encryption-Key", key, 32);
+    common::formatDecimal(connection_id, salt + 15);
+    hkdf_sha512(shared_secret, 32, salt, label, key, 32);
+}
+
+void screen_stream_key(const uint8_t shared_secret[32], uint64_t connection_id, uint8_t key[32]) {
+    data_stream_key(shared_secret, connection_id, "DataStream-Output-Encryption-Key", key);
+}
+
+void data_stream_input_key(const uint8_t shared_secret[32], uint64_t connection_id, uint8_t key[32]) {
+    data_stream_key(shared_secret, connection_id, "DataStream-Input-Encryption-Key", key);
 }
 
 void length_prefixed_to_annex_b(uint8_t *data, size_t length) {

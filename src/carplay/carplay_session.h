@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "carplay/audio_offer.h"
+#include "common/night_mode.h"
 #include "carplay/iap2_endpoint.h"
 
 namespace carplay::core { class Authenticator; }
@@ -10,14 +10,14 @@ namespace carplay::core { class Authenticator; }
 namespace carplay {
 
 struct SessionConfig {
-    Handoff handoff;            // what the phone is told; filled in by the owner
-    char statePath[160] = {};   // where the pairing identity is kept (empty: not kept)
-    AudioOffer audioOffer = AudioOffer::Full;
+    Handoff handoff;
+    char statePath[160] = {};
+    bool bufferedMusic = false;
+    bool audioOnVita = true;
+    common::NightConfig night;
+    uint8_t duckPercent = 25;
 };
 
-// The Wi-Fi side of CarPlay: the AirPlay receiver the phone connects to after Bluetooth points it at the
-// Vita. Owns the sockets, runs pairing and the state machines, and routes screen, audio, touch
-// and buttons. Everything runs on the thread that calls service().
 class Session {
 public:
     Session(const SessionConfig& config, core::Authenticator& authenticator);
@@ -29,16 +29,13 @@ public:
     // handoff, so call this before sending one) and opens the listeners.
     bool begin();
     void end();
-    // The public key of the pairing identity, hex, valid after begin().
     const char* publicKeyHex() const;
-    // The identity's pairing id (a UUID), valid after begin(): the Bonjour record's "pi".
     const char* pairingId() const;
     // The Vita's real Bluetooth address (most significant byte first), which /info
     // lists in bluetoothIDs and the tunnel's identification names. Until it is set
     // the AirPlay device id stands in.
     void setBluetoothAddress(const uint8_t address[6]);
 
-    // Waits up to waitUs for socket activity and handles whatever happened.
     void service(uint32_t waitUs);
 
     bool phoneConnected() const;

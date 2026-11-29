@@ -7,7 +7,7 @@ bool WirelessBootstrap::begin(bool (*cancelled)())
     apUp_ = false;
     // Bluetooth needs a listener to hand the phone, so both must start.
     if (!listener_.beginOpen(cancelled) ||
-        !bt_.begin(config_.bluetoothName, config_.recoverDeviceName)) {
+        !bt_.begin(config_.bluetoothName, config_.recoverDeviceName, config_.lastPhone)) {
         bt_.end();
         listener_.close();
         return false;
@@ -32,6 +32,8 @@ WirelessBootstrap::Result WirelessBootstrap::poll(bool (*cancelled)())
         end();
         return Result::Stopped;
     }
+    if (bt == BtBootstrap::State::Iphone)
+        return Result::Iphone;
 
     const OpenPoll poll = listener_.pollOpen(cancelled);
     if (poll == OpenPoll::Connected)
@@ -42,6 +44,12 @@ WirelessBootstrap::Result WirelessBootstrap::poll(bool (*cancelled)())
 void WirelessBootstrap::handOff()
 {
     bt_.handOff();
+}
+
+void WirelessBootstrap::handOffToCarplay()
+{
+    bt_.detach();
+    end();
 }
 
 void WirelessBootstrap::end()

@@ -81,7 +81,7 @@ uint32_t readFirstVarintField(
 std::vector<uint8_t> statusOk()
 {
     std::vector<uint8_t> out;
-    writeVarintField(out, 1, 0); // Field 1: status OK.
+    writeVarintField(out, 1, 0);
     return out;
 }
 
@@ -98,7 +98,7 @@ std::vector<uint8_t> videoFocus(bool unsolicited, bool projected)
 {
     std::vector<uint8_t> out;
     writeVarintField(out, 1, projected ? 1 : 2); // Field 1: mode, 1 PROJECTED or 2 NATIVE.
-    writeVarintField(out, 2, unsolicited ? 1 : 0); // Field 2: unsolicited indication flag.
+    writeVarintField(out, 2, unsolicited ? 1 : 0);
     return out;
 }
 
@@ -107,29 +107,25 @@ std::vector<uint8_t> audioFocus(const std::vector<uint8_t>& request)
     const uint32_t requestType = readFirstVarintField(
         request.data(),
         request.size(),
-        1, // Field 1: requested focus type.
-        0 // Default to normal focus handling when field is absent.
+        1,
+        0
     );
     const uint32_t focusState = requestType == 4 // Type 4 maps to transient/loss focus state.
         ? 3
         : (requestType == 2 || requestType == 3 ? 2 : 1); // Types 2/3 map to duck/transient; fallback is gain.
     std::vector<uint8_t> out;
-    writeVarintField(out, 1, focusState); // Field 1: granted focus state.
+    writeVarintField(out, 1, focusState);
     return out;
 }
 
-std::vector<uint8_t> sensorEvent(uint32_t sensorType)
+std::vector<uint8_t> sensorEvent(uint32_t sensorType, bool night)
 {
+    if (sensorType != 7 && sensorType != 10 && sensorType != 13)
+        return {};
     std::vector<uint8_t> inner;
-    writeVarintField(inner, 1, sensorType == 7 ? 1 : 0); // Field 1: basic sensor value.
-
+    writeVarintField(inner, 1, sensorType == 7 ? 1 : sensorType == 10 && night ? 1 : 0);
     std::vector<uint8_t> out;
-    if (sensorType == 13) // Sensor 13: day/night sensor.
-        writeBytesField(out, 13, inner); // Field 13: matching payload.
-    else if (sensorType == 10) // Sensor 10: driving/status sensor.
-        writeBytesField(out, 10, inner); // Field 10: matching sensor payload.
-    else if (sensorType == 7) // Sensor 7: parking-brake sensor.
-        writeBytesField(out, 7, inner); // Field 7: matching sensor payload.
+    writeBytesField(out, sensorType, inner);
     return out;
 }
 

@@ -51,6 +51,15 @@ public:
         return command(body, out);
     }
 
+    bool nightMode(bool night, Bytes& out)
+    {
+        core::Plist params = core::Plist::dict();
+        params.set("nightMode", core::Plist::boolean(night));
+        core::Plist body = core::Plist::dict();
+        body.set("type", core::Plist::string("setNightMode")).set("params", std::move(params));
+        return command(body, out);
+    }
+
     bool iapMessage(const uint8_t* data, size_t length, Bytes& out)
     {
         core::Plist params = core::Plist::dict();

@@ -108,41 +108,18 @@ typedef struct VitaAutoBtInfo {
     int32_t failureResult;
     uint32_t peerMac0; // Raw words from the SceBt connection event
     uint32_t peerMac1;
-    uint32_t eventCount;
     int32_t discoverableResult; // Latest ksceBtSetInquiryScan(1) result
     int32_t discoverable;       // Nonzero once the phone can find the Vita
-    uint32_t eventsDropped;     // Raw events lost because the app did not drain them
     int32_t nameResult;         // Result of renaming the Vita to "Vita Auto"
     int32_t nameChanged;        // Nonzero while the Vita carries that name
-    uint32_t txCalls;           // ksceBtSendSpp calls made and bytes the stack accepted
-    uint32_t txBytes;
-    int32_t lastSendResult;     // The stack's last ksceBtSendSpp return value
-    uint32_t rxCalls;           // ksceBtRecvSpp polls and bytes they returned
-    uint32_t rxBytes;
-    int32_t lastRecvResult;     // The stack's last ksceBtRecvSpp return value
-    uint8_t searchSeen[64];     // SceBt bytes at the search patch site (16 before, 48 from it)
     int32_t searchPatched;      // Nonzero while the 128-bit service search patch is applied
     int32_t searchResult;       // 0 ok, -1 no SceBt, -2 other firmware, -3 record elsewhere
     int32_t patchVerified;      // Nonzero once the Android Auto record reads back from SceBt
-    uint32_t patchOffset;       // Where in SceBt segment 0 the record was found
-    // RFCOMM fixes (VITA_AUTO_BT_OPTION_RFCOMM) and what their hooks see.
+    // RFCOMM fixes (VITA_AUTO_BT_OPTION_RFCOMM).
     int32_t rfcommPatched;      // Nonzero while the PN credit patch is applied
     int32_t rfcommResult;       // 0 ok, -1 no SceBt, -2 other firmware, else inject error
     int32_t rfcommHooked;       // Nonzero while the sender and dispatcher hooks are in
     int32_t rfcommHookResult;   // 0, or the first hook install error
-    uint32_t rfcommSenderCalls; // Data-DLCI frame-sender calls
-    uint32_t dlcAddrByte;       // Last data send: RFCOMM address octet (DLCI in bits 2-7)
-    uint32_t dlcPending;        // Last data send: bytes queued ([DLC+0x48])
-    uint32_t dlcCredits;        // Last data send: send credits ([DLC+0x254])
-    uint32_t dlcFlags;          // Last data send: flow flags before the fix ([DLC+0x260])
-    uint32_t rxDispCalls;       // Incoming frames seen by the dispatcher
-    uint32_t rxToEnq;           // ...routed to the SPP receive ring by SceBt itself
-    uint32_t rxToCredit;        // ...routed to the credit handler
-    uint32_t rxLastDesc;        // Last frame no dispatcher branch took: descriptor
-    uint32_t rxLastLen;         // ...its length
-    uint32_t rxLastB0;          // ...its first 8 bytes
-    uint32_t rxLastB1;
-    uint32_t rxRerouted;        // Data frames the fix sent to the SPP receive ring
     // iAP2 client (VITA_AUTO_BT_OPTION_IAP2_CLIENT): the Vita dials the iPhone.
     int32_t iap2Installed;      // Nonzero once the client is running
     int32_t iap2InstallResult;  // 0, or why it did not install (-1 other firmware)
@@ -223,6 +200,8 @@ typedef struct VitaAutoApInfo {
     uint32_t pendingAtFail;  // Driver command node in flight at that moment (0: none)
     int32_t stopResult;      // Previous run's BSS_STOP result (-100: none yet)
     uint32_t stopPending;    // Driver command node still in flight after that stop (0: none)
+    uint32_t poolNow;        // Driver command-pool slots in use now (bit per slot)
+    uint16_t poolOpcodes[8]; // Command code in each slot in use now (0: free)
 } VitaAutoApInfo;
 
 #ifdef __cplusplus
@@ -253,6 +232,8 @@ int vitaAutoUsbWrite(const void *buffer, uint32_t length);
 // Startup results are the latest SDK return codes; VID/PID packs VID in the upper 16 bits.
 int vitaAutoUsbGetAccessoryActivateResult(void);
 int vitaAutoUsbGetHostModeResult(void);
+// USB charging switch-on in host mode: 0x7fffffff not tried, negative failed, else the call's return.
+int vitaAutoUsbGetChargeResult(void);
 int vitaAutoUsbGetDriverRegisterResult(void);
 unsigned int vitaAutoUsbGetLastVidPid(void);
 int vitaAutoUsbGetLastFailureStage(void);
@@ -292,6 +273,8 @@ int vitaAutoBtGetOriginalName(char *buffer, uint32_t size);
 int vitaAutoBtConnectState(uint32_t mac0, uint32_t mac1);
 // Drops the Bluetooth link to a device (SceBt's own disconnect).
 int vitaAutoBtDisconnect(uint32_t mac0, uint32_t mac1);
+// Connects to a phone paired before (peerMac words from GetInfo). Only while READY with no phone linked.
+int vitaAutoBtConnect(uint32_t mac0, uint32_t mac1);
 // Options for the next vitaAutoBtEnable. VITA_AUTO_BT_OPTION_RFCOMM fixes SceBt's RFCOMM credit flow control so the
 // Android Auto channel carries data both ways (see vita_auto_bt.inc). Only takes
 // effect on the firmware the fixes were written for.
@@ -319,10 +302,13 @@ int vitaAutoBtDisconnect(uint32_t mac0, uint32_t mac1);
 #define VITA_AUTO_IAP2_LOST        0x4000 // phone closed the channel
 #define VITA_AUTO_IAP2_SDP_CFG_REQ 0x8000
 #define VITA_AUTO_IAP2_SDP_CFG_RSP 0x10000
+#define VITA_AUTO_IAP2_SERVICE     0x20000
+#define VITA_AUTO_IAP2_NO_SERVICE  0x40000
 int vitaAutoBtSetOptions(uint32_t flags);
 
 // Vita-hosted Wi-Fi AP (fw 3.65). Stop before the app exits: launching or exiting an app while it is up panics.
-// Call KeepAlive every VITA_AUTO_AP_KEEPALIVE_MS or the plugin drops the AP.
+// Call KeepAlive every VITA_AUTO_AP_KEEPALIVE_MS or the plugin drops the AP. The same ping keeps USB host
+// mode and Bluetooth: without it for 2 s the plugin releases them too.
 #define VITA_AUTO_AP_KEEPALIVE_MS 1000
 int vitaAutoApStart(const VitaAutoApConfig *config);
 int vitaAutoApStop(void);

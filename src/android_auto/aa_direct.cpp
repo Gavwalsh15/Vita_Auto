@@ -1,4 +1,5 @@
 #include "android_auto/aa_direct.h"
+#include "common/byte_order.h"
 
 #include <psp2/kernel/threadmgr.h>
 
@@ -49,6 +50,7 @@ constexpr uint16_t INPUT_BINDING_RESPONSE = 0x8003;
 constexpr uint16_t SENSOR_START_REQUEST = 0x8001;
 constexpr uint16_t SENSOR_START_RESPONSE = 0x8002;
 constexpr uint16_t SENSOR_EVENT = 0x8003;
+constexpr uint32_t NIGHT_SENSOR = 10;
 
 } // namespace
 
@@ -327,7 +329,7 @@ bool DirectSession::processFrame(const Frame& frame)
             state_ == DirectState::VersionNegotiating)
         {
             if (frame.payload.size() < 6 ||
-                readBe16(frame.payload.data() + 4) != VERSION_STATUS_MATCH)
+                common::readBe16(frame.payload.data() + 4) != VERSION_STATUS_MATCH)
             {
                 vitaLog("direct-usb: phone rejected AA version request");
                 return fail(DirectError::VersionNegotiationFailed);
@@ -357,7 +359,7 @@ bool DirectSession::processFrame(const Frame& frame)
             if (tls_->secure() && state_ != DirectState::TlsOk) {
                 state_ = DirectState::TlsOk;
                 std::vector<uint8_t> auth;
-                writeVarintField(auth, 1, 0); // Field 1: auth status OK.
+                writeVarintField(auth, 1, 0);
                 return sendPlainControl(AUTH_COMPLETE, auth);
             }
             return true;
@@ -526,7 +528,7 @@ bool DirectSession::processDecryptedMessage(
         return fail(DirectError::MissingMessageId);
     }
 
-    const uint16_t messageId = readBe16(data);
+    const uint16_t messageId = common::readBe16(data);
     messageRxFirstCompletedAtUs_ = rxFirstCompletedAtUs;
     messageRxLastCompletedAtUs_ = rxLastCompletedAtUs;
     const uint8_t* const payloadData = data + 2;
@@ -575,14 +577,18 @@ bool DirectSession::processDecryptedMessage(
         return true;
     }
 
+    if (channel == DIRECT_GUIDANCE_AUDIO_CHANNEL &&
+        (messageId == AV_START_INDICATION || messageId == AV_STOP_INDICATION))
+        guidanceActive_ = messageId == AV_START_INDICATION;
+
     if ((mediaSink || channel == DIRECT_MICROPHONE_CHANNEL) &&
         messageId == AV_START_INDICATION) {
         if (channel < 16)
             mediaSessions_[channel] = readFirstVarintField(
                 payloadData,
                 payloadSize,
-                1, // Field 1: media session id.
-                0 // Missing session id falls back to 0.
+                1,
+                0
             );
         return true;
     }
@@ -616,8 +622,8 @@ bool DirectSession::processDecryptedMessage(
         const uint32_t sensorType = readFirstVarintField(
             payloadData,
             payloadSize,
-            1, // Field 1: requested sensor type.
-            0 // Missing sensor type means no matching event.
+            1,
+            0
         );
         if (!sendEncrypted(
                 channel,
@@ -627,7 +633,9 @@ bool DirectSession::processDecryptedMessage(
         {
             return false;
         }
-        const std::vector<uint8_t> event = sensorEvent(sensorType);
+        if (sensorType == NIGHT_SENSOR)
+            nightSensorStarted_ = true;
+        const std::vector<uint8_t> event = sensorEvent(sensorType, night_);
         if (!event.empty()) {
             return sendEncrypted(
                 channel,
@@ -646,14 +654,14 @@ bool DirectSession::processDecryptedMessage(
         const bool open = readFirstVarintField(
             payloadData,
             payloadSize,
-            1, // Field 1: microphone open flag.
-            0 // Missing open flag means closed.
+            1,
+            0
         ) != 0;
         uint32_t maxUnacked = readFirstVarintField(
             payloadData,
             payloadSize,
             4, // Field 4: phone-advertised max unacknowledged microphone frames.
-            1 // Default to one frame in flight when the phone omits the field.
+            1
         );
         if (maxUnacked == 0)
             maxUnacked = 1; // Zero would stall microphone transmission.
@@ -663,8 +671,8 @@ bool DirectSession::processDecryptedMessage(
         microphoneFramesInFlight_ = 0;
 
         FixedWriter<16> response;
-        if (!response.varintField(1, 0) || // Field 1: status OK.
-            !response.varintField(2, MICROPHONE_SESSION_ID)) // Field 2: microphone session id.
+        if (!response.varintField(1, 0) || // Status OK
+            !response.varintField(2, MICROPHONE_SESSION_ID))
         {
             return false;
         }
@@ -686,8 +694,8 @@ bool DirectSession::processDecryptedMessage(
 
         if (open && !wasOpen) {
             FixedWriter<16> start;
-            if (!start.varintField(1, MICROPHONE_SESSION_ID) || // Field 1: microphone session id.
-                !start.varintField(2, 0)) // Field 2: start status/flags.
+            if (!start.varintField(1, MICROPHONE_SESSION_ID) ||
+                !start.varintField(2, 0)) // Start status, 0 ok
             {
                 return false;
             }
@@ -715,8 +723,8 @@ bool DirectSession::processDecryptedMessage(
         uint32_t acknowledged = readFirstVarintField(
             payloadData,
             payloadSize,
-            2, // Field 2: acknowledged media frame count.
-            1 // Missing ack count means one acknowledged frame.
+            2,
+            1
         );
         if (acknowledged == 0)
             acknowledged = 1; // Treat invalid zero ack as one so the stream can recover.
@@ -730,6 +738,17 @@ bool DirectSession::processDecryptedMessage(
     }
 
     return !mediaSink || processMedia(channel, messageId, payloadData, payloadSize);
+}
+
+bool DirectSession::setNight(bool night)
+{
+    if (night == night_)
+        return true;
+    night_ = night;
+    vitaLog("direct-usb: %s mode", night ? "night" : "day");
+    if (!nightSensorStarted_)
+        return true;
+    return sendEncrypted(DIRECT_SENSOR_CHANNEL, ENCRYPTED_SIGNAL_FLAGS, SENSOR_EVENT, sensorEvent(NIGHT_SENSOR, night));
 }
 
 bool DirectSession::processControlMessage(
@@ -770,7 +789,7 @@ bool DirectSession::processControlMessage(
 
     if (messageId == NAV_FOCUS_REQUEST) {
         std::vector<uint8_t> out;
-        writeVarintField(out, 1, 2); // Field 1: navigation focus granted.
+        writeVarintField(out, 1, 2); // Focus granted
         return sendEncrypted(
             CONTROL_CHANNEL,
             ENCRYPTED_SIGNAL_FLAGS,

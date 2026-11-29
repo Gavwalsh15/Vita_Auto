@@ -30,6 +30,12 @@ void acceptFrame(const Frame& frame,
                  uint32_t& sequence, uint32_t& frames, const char* logPrefix);
 void noteInputSubmitted(uint64_t submittedAtUs);
 uint32_t peakQueueDepth(); // IO-thread diagnostic snapshot.
+struct Counts {
+    uint32_t queued = 0;
+    uint32_t decoded = 0;
+    uint32_t shown = 0;
+};
+Counts counts();
 
 // Main thread uploads the latest picture under the decoder's output mutex.
 // Returns true when a new frame was displayed. CPU fallback also runs here.

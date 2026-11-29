@@ -12,12 +12,10 @@ enum class Status { WaitingForPhone, Connecting };
 bool start(const Settings& settings);
 void requestStop();
 Status status();
+bool carplayActive();
 bool finished();
 void join();
-// False after USB cleanup fails: do not reuse retained kernel resources.
 bool canRestart();
-// Stable after start() fails or finished() returns true. Cleanup preserves the
-// first failure; SDK/protocol details are also written at the failure site.
 AppError lastError();
 int lastErrorDetail();
 const char* lastErrorName();

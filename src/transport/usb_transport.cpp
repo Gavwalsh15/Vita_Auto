@@ -1,9 +1,11 @@
 #include "transport/usb_transport.h"
 
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/power.h>
 
 #include "vita_auto_usb.h"
 #include "logger/vita_log.h"
+#include "transport/plugin_watch.h"
 
 namespace {
 
@@ -12,6 +14,15 @@ constexpr uint64_t OPEN_TIMEOUT_US = 60000000;
 constexpr uint32_t WRITE_RETRY_INTERVAL_US = 250;
 constexpr uint32_t WRITE_TIMEOUT_US = 250000;
 constexpr uint32_t STOP_RETRY_DELAY_US = 50000;
+
+void logPower(const char* when)
+{
+    vitaLog("direct-usb: power %s: usbCharge=0x%08x external=%d charging=%d",
+            when,
+            static_cast<unsigned>(vitaAutoUsbGetChargeResult()),
+            scePowerIsPowerOnline(),
+            scePowerIsBatteryCharging());
+}
 
 }
 
@@ -22,7 +33,9 @@ bool UsbTransport::pluginAvailable()
         // The bridge imports the plugin's exports, so it cannot load without it.
         const int loadResult = vitaAutoUsbClientLoad(CLIENT_BRIDGE_PATH);
         cached = loadResult >= 0 ? 1 : 0;
-        if (cached == 0)
+        if (cached == 1)
+            plugin_watch::start();
+        else
             vitaLog("direct-usb: USB plugin not available (0x%08x). Running wireless only",
                     static_cast<unsigned>(loadResult));
     }
@@ -45,9 +58,11 @@ bool UsbTransport::beginOpen(bool (*cancelled)())
         vitaLog("direct-usb: client bridge unavailable; check vita_auto_usb.skprx and reboot");
         return fail(app::AppError::UsbBridgeLoadFailed, loadResult);
     }
+    plugin_watch::start();
 
     // Even a failed Start may hold onto resources if its rollback could not finish.
     sessionStarted_ = true;
+    logPower("before host mode");
     const int startResult = vitaAutoUsbStart();
     const int currentHostMode = vitaAutoUsbGetCurrentHostMode();
     vitaLogInfo(
@@ -71,6 +86,7 @@ bool UsbTransport::beginOpen(bool (*cancelled)())
         vitaAutoUsbGetLastFailureResult(),
         vitaAutoUsbGetLastFailureCount()
     );
+    logPower("host start");
     return true;
 }
 
@@ -108,6 +124,7 @@ OpenPoll UsbTransport::pollOpen(bool (*cancelled)())
 
     if (state == VITA_AUTO_USB_AA_VERSION_COMPLETE)
     {
+        logPower("phone connected");
         connected_ = true;
         return OpenPoll::Connected;
     }
@@ -144,7 +161,7 @@ int UsbTransport::close()
     connected_ = false;
     if (!sessionStarted_)
         return 0;
-    vitaLogInfo("direct-usb: stopping USB session");
+    vitaLog("direct-usb: releasing host mode");
     int result = vitaAutoUsbStop();
     if (result < 0) {
         // Stop retains the session on failure; a second call can finish
@@ -164,7 +181,7 @@ int UsbTransport::close()
         return result;
     }
     sessionStarted_ = false;
-    vitaLogInfo("direct-usb: USB session stopped");
+    vitaLog("direct-usb: host mode released");
     return result;
 }
 

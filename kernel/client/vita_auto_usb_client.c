@@ -70,6 +70,11 @@ int vitaAutoUsbGetHostModeResult(void)
     return ksceVitaAutoUsbGetHostModeResult();
 }
 
+int vitaAutoUsbGetChargeResult(void)
+{
+    return ksceVitaAutoUsbGetChargeResult();
+}
+
 int vitaAutoUsbGetDriverRegisterResult(void)
 {
     return ksceVitaAutoUsbGetDriverRegisterResult();
@@ -173,6 +178,11 @@ int vitaAutoBtGetOriginalName(char *buffer, uint32_t size)
 int vitaAutoBtDisconnect(uint32_t mac0, uint32_t mac1)
 {
     return ksceVitaAutoBtDisconnect(mac0, mac1);
+}
+
+int vitaAutoBtConnect(uint32_t mac0, uint32_t mac1)
+{
+    return ksceVitaAutoBtConnect(mac0, mac1);
 }
 
 int vitaAutoBtConnectState(uint32_t mac0, uint32_t mac1)

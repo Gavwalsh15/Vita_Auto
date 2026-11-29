@@ -6,7 +6,6 @@ namespace app {
 
 enum class Recovery { ManualRetry, AutomaticRetry, RestartRequired };
 
-// Retry connection failures when cleanup has left transport ready for another attempt.
 inline Recovery recoveryAfterSession(AppError error, bool cleanupComplete)
 {
     if (!cleanupComplete)

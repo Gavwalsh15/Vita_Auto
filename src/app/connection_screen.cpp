@@ -53,16 +53,16 @@ const char* errorMessage(AppError error)
 const char* waitingDetail(ConnectionMode mode, bool carplay)
 {
     if (carplay)
-        return "CONNECT YOUR PAIRED IPHONE OVER BLUETOOTH";
+        return "CARPLAY: WAITING FOR YOUR IPHONE";
     const bool bluetooth = wireless_status::progress() != wireless_status::Progress::Off;
     switch (mode) {
     case ConnectionMode::Usb: return "CONNECT YOUR PHONE WITH USB";
     case ConnectionMode::Wireless:
-        return bluetooth ? "CONNECT YOUR PHONE OVER BLUETOOTH, OR START HEADUNIT SERVER"
+        return bluetooth ? "CONNECT YOUR PHONE OR IPHONE OVER BLUETOOTH, OR START HEADUNIT SERVER"
                          : "TURN ON YOUR HOTSPOT AND START HEADUNIT SERVER";
     case ConnectionMode::Auto: break;
     }
-    return bluetooth ? "PLUG IN USB, OR CONNECT YOUR PHONE OVER BLUETOOTH"
+    return bluetooth ? "PLUG IN USB, OR CONNECT YOUR PHONE OR IPHONE OVER BLUETOOTH"
                      : "PLUG IN USB, OR START HEADUNIT SERVER FOR WI-FI";
 }
 
@@ -102,14 +102,11 @@ const char* bluetoothDetail(char* buffer, size_t size)
     return nullptr;
 }
 
-// The modes in the order Square cycles through them.
-const char* const MODE_NAMES[] = {"AUTO", "USB", "WI-FI", "CARPLAY"};
+const char* const MODE_NAMES[] = {"AUTO", "USB", "WI-FI"};
 const char* const MUSIC_CHOICES[] = {"VITA", "PHONE"};
 
-int modeIndex(ConnectionMode mode, bool carplay)
+int modeIndex(ConnectionMode mode)
 {
-    if (carplay)
-        return 3;
     switch (mode) {
     case ConnectionMode::Usb: return 1;
     case ConnectionMode::Wireless: return 2;
@@ -118,14 +115,12 @@ int modeIndex(ConnectionMode mode, bool carplay)
     return 0;
 }
 
-// One line saying what the active mode does.
 const char* modeDescription(int index)
 {
     switch (index) {
     case 1: return "ANDROID AUTO OVER USB ONLY";
-    case 2: return "ANDROID AUTO OVER WI-FI ONLY (BLUETOOTH OR HEADUNIT SERVER)";
-    case 3: return "APPLE CARPLAY OVER WIRELESS";
-    default: return "ANDROID AUTO OVER USB OR WI-FI, WHICHEVER CONNECTS FIRST";
+    case 2: return "ANDROID AUTO OR CARPLAY OVER WI-FI";
+    default: return "ANDROID AUTO OVER USB OR WI-FI, CARPLAY OVER WI-FI";
     }
 }
 
@@ -135,9 +130,6 @@ void showConnectionScreen(ConnectionScreen screen, AppError error, unsigned retr
                           bool audioOnVita, bool settingsSaved, ConnectionMode mode,
                           bool canChangeMode, bool carplay)
 {
-    // CarPlay is wireless only and ignores the connection mode.
-    if (carplay)
-        mode = ConnectionMode::Wireless;
     const char* protocol = carplay ? "CARPLAY" : "ANDROID AUTO";
     const char* title = "CONNECTION ERROR";
     const char* detail = errorMessage(error);
@@ -151,7 +143,7 @@ void showConnectionScreen(ConnectionScreen screen, AppError error, unsigned retr
     char detailText[80]{};
     if (error != AppError::None)
         std::snprintf(note, sizeof(note), "ERROR %d: %s", static_cast<int>(error), appErrorName(error));
-    const int activeMode = modeIndex(mode, carplay);
+    const int activeMode = modeIndex(mode);
     if (error == AppError::None)
         std::snprintf(note, sizeof(note), "%s", modeDescription(activeMode));
 
@@ -175,7 +167,7 @@ void showConnectionScreen(ConnectionScreen screen, AppError error, unsigned retr
         break;
     case ConnectionScreen::Disconnecting:
         title = "DISCONNECTING";
-        if (mode == ConnectionMode::Wireless)
+        if (carplay || mode == ConnectionMode::Wireless)
             std::snprintf(detailText, sizeof(detailText), "CLOSING %s", protocol);
         else
             std::snprintf(detailText, sizeof(detailText), "CLOSING %s AND RELEASING USB", protocol);
@@ -194,23 +186,20 @@ void showConnectionScreen(ConnectionScreen screen, AppError error, unsigned retr
         break;
     case ConnectionScreen::Disconnected:
         title = "DISCONNECTED";
-        detail = mode == ConnectionMode::Wireless ? "DISCONNECTED. YOU CAN PRESS HOME"
+        detail = carplay || mode == ConnectionMode::Wireless ? "DISCONNECTED. YOU CAN PRESS HOME"
                                                   : "USB RELEASED. YOU CAN PRESS HOME";
         action = "CROSS: RECONNECT    CIRCLE: EXIT";
         break;
     case ConnectionScreen::Error:
         break;
     }
-    const bool canChangeAudio = screen == ConnectionScreen::Disconnected ||
-        screen == ConnectionScreen::Error || screen == ConnectionScreen::Retrying;
-    const char* audioHint = canChangeAudio ? "TRIANGLE: CHANGE" :
-        (screen == ConnectionScreen::WaitingForPhone || screen == ConnectionScreen::Connecting)
-            ? "DISCONNECT TO CHANGE" : "";
-    std::snprintf(musicHint, sizeof(musicHint), "%s%s", audioHint, settingsSaved ? "" : "  NOT SAVED");
+    const bool canChangeAudio = screen != ConnectionScreen::Disconnecting &&
+        screen != ConnectionScreen::RestartRequired;
+    std::snprintf(musicHint, sizeof(musicHint), "%s%s", canChangeAudio ? "TRIANGLE: CHANGE" : "",
+                  settingsSaved ? "" : "  NOT SAVED");
 
-    // When the mode cannot be changed now, show only the one in use.
     const char* const* modeChoices = MODE_NAMES;
-    int modeCount = 4;
+    int modeCount = 3;
     int modeSelected = activeMode;
     if (!canChangeMode) {
         modeChoices = &MODE_NAMES[activeMode];
@@ -221,8 +210,7 @@ void showConnectionScreen(ConnectionScreen screen, AppError error, unsigned retr
         {"MODE", modeChoices, modeCount, modeSelected, canChangeMode ? "SQUARE: CHANGE" : ""},
         {"MUSIC + NAV", MUSIC_CHOICES, 2, audioOnVita ? 0 : 1, musicHint},
     };
-    // The music setting only applies to Android Auto.
-    video::presenter::presentStatus(title, detail, note, action, rows, carplay ? 1 : 2);
+    video::presenter::presentStatus(title, detail, note, action, rows, 2);
 }
 
 } // namespace app

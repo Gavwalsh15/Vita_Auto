@@ -456,6 +456,37 @@ static void resetSession(void)
     ksceKernelClearEventFlag(g_readEvent, 0);
 }
 
+#define POWER_DRIVER_LIBNID            0x1590166F
+#define POWER_ENABLE_USB_CHARGING_NID  0x733F973B
+#define POWER_DISABLE_USB_CHARGING_NID 0x90285886
+typedef int (*PowerUsbChargingFn)(int);
+int module_get_export_func(SceUID pid, const char *modname, uint32_t libnid, uint32_t funcnid, uintptr_t *func);
+
+static int callPowerUsbCharging(uint32_t nid)
+{
+    uintptr_t func = 0;
+    const int result = module_get_export_func(KERNEL_PID, "ScePower", POWER_DRIVER_LIBNID, nid, &func);
+    if (result < 0)
+        return result;
+    return ((PowerUsbChargingFn)func)(1);
+}
+
+static void enableUsbCharging(void)
+{
+    g_usbChargeResult = callPowerUsbCharging(POWER_ENABLE_USB_CHARGING_NID);
+    if (g_usbChargeResult >= 0)
+        g_usbChargeEnabled = 1;
+}
+
+static void disableUsbCharging(void)
+{
+    g_usbChargeResult = 0x7fffffff;
+    if (!g_usbChargeEnabled)
+        return;
+    g_usbChargeEnabled = 0;
+    callPowerUsbCharging(POWER_DISABLE_USB_CHARGING_NID);
+}
+
 static int stopSession(void)
 {
     int result;
@@ -520,6 +551,7 @@ static int stopSession(void)
         }
         g_hostModeChanged = 0;
     }
+    disableUsbCharging();
     if (g_accessoryActivated) {
         result = ksceUsbServAccessoryDeactivate();
         if (result < 0) {

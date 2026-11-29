@@ -13,9 +13,8 @@ namespace audio {
 
 class Output {
 public:
-    // bufferMs is the jitter buffer: playback starts once that much audio is
-    // queued and restarts after an underrun, so a network stall shorter than
-    // bufferMs is inaudible. The queue holds twice that before dropping.
+    static constexpr int MAX_VOLUME = 32768;
+
     Output(uint32_t sampleRate, uint8_t channels, uint32_t bufferMs)
         : sampleRate_(sampleRate),
           channels_(channels),
@@ -29,6 +28,7 @@ public:
     bool pushPcm16(const int16_t* samples, size_t sampleCount);
 
     void close();
+    void setVolume(int volume) { __atomic_store_n(&volume_, volume, __ATOMIC_RELEASE); }
 
     int lastError() const { return __atomic_load_n(&lastError_, __ATOMIC_ACQUIRE); }
     app::AppError lastAppError() const
@@ -37,6 +37,12 @@ public:
     }
     const char* lastErrorName() const { return app::appErrorName(lastAppError()); }
     uint32_t underruns() const { return __atomic_load_n(&underruns_, __ATOMIC_ACQUIRE); }
+    uint32_t overflows() const { return __atomic_load_n(&overflows_, __ATOMIC_ACQUIRE); }
+    uint32_t queuedMs() const
+    {
+        return static_cast<uint32_t>(__atomic_load_n(&queueSamples_, __ATOMIC_ACQUIRE) * 1000ull /
+                                     (static_cast<uint64_t>(sampleRate_) * channels_));
+    }
 
 private:
     void setError(app::AppError error, int detail);
@@ -46,6 +52,7 @@ private:
     bool ensureWorker();
     bool ensurePort();
     void releaseSyncObjects();
+    void applyVolume();
     bool popFrame(std::vector<int16_t>& output);
     void run();
 
@@ -56,6 +63,9 @@ private:
     std::vector<int16_t> queue_;
     bool buffering_ = true;
     uint32_t underruns_ = 0;
+    uint32_t overflows_ = 0;
+    volatile int volume_ = MAX_VOLUME;
+    int appliedVolume_ = -1;
     size_t queueRead_ = 0;
     size_t queueWrite_ = 0;
     size_t queueSamples_ = 0;

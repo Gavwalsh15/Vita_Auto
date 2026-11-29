@@ -16,6 +16,7 @@ int ksceVitaAutoUsbWake(void);
 int ksceVitaAutoUsbWrite(const void *buffer, uint32_t length);
 int ksceVitaAutoUsbGetAccessoryActivateResult(void);
 int ksceVitaAutoUsbGetHostModeResult(void);
+int ksceVitaAutoUsbGetChargeResult(void);
 int ksceVitaAutoUsbGetDriverRegisterResult(void);
 unsigned int ksceVitaAutoUsbGetLastVidPid(void);
 int ksceVitaAutoUsbGetLastFailureStage(void);
@@ -39,6 +40,7 @@ int ksceVitaAutoBtConfigureName(const char *wanted, const char *recoverOriginal)
 int ksceVitaAutoBtGetOriginalName(char *buffer, uint32_t size);
 int ksceVitaAutoBtConnectState(uint32_t mac0, uint32_t mac1);
 int ksceVitaAutoBtDisconnect(uint32_t mac0, uint32_t mac1);
+int ksceVitaAutoBtConnect(uint32_t mac0, uint32_t mac1);
 int ksceVitaAutoBtSetOptions(uint32_t flags);
 
 int ksceVitaAutoApStart(const VitaAutoApConfig *config);

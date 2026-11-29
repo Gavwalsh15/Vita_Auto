@@ -10,6 +10,7 @@ public:
         const char* wifiHostOverride = "";
         bool usb = true;
         bool headunitServer = true;
+        bool bluetooth = true;
         WirelessConfig wireless;
     };
 
@@ -17,6 +18,7 @@ public:
     ~AutoTransport() override { close(); }
 
     bool open(bool (*cancelled)());
+    bool carplayPhone() const { return carplayPhone_; }
     int close() override;
     bool send(const uint8_t* data, size_t size) override;
     int receive(
@@ -57,7 +59,8 @@ private:
     bool useUsb_;
     bool useHeadunitServer_;
     UsbTransport usb_;
-    TcpTransport tcp_;       // dials the phone's Headunit Server
+    TcpTransport tcp_;
     WirelessBootstrap wireless_;
     Transport* active_ = nullptr;
+    bool carplayPhone_ = false;
 };

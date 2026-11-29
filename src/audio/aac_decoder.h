@@ -23,8 +23,6 @@ public:
     bool isOpen() const { return open_; }
     int lastError() const { return lastError_; }
 
-    // One access unit in, interleaved 16-bit samples out (count of int16_t
-    // values). Returns -1 on a decoder error.
     int decode(const uint8_t* unit, size_t length, std::vector<int16_t>& out);
 
 private:

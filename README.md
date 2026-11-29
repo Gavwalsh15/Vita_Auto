@@ -6,10 +6,9 @@ wireless Apple CarPlay.
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/H7G22878U4)
 
 Vita Auto is experimental Vita homebrew. A kernel plugin puts the Vita in USB
-host/accessory mode and a native Android Auto session runs with video, audio,
-microphone and input. Android Auto also runs wirelessly (Wi-Fi, Bluetooth). Apple
-CarPlay is wireless only, needs an accessory identity you supply, and is switched on
-with `carplay=on` in the settings file; the app runs one of the two at a time.
+host/accessory mode, and a native Android Auto session runs video, audio, microphone
+and input. Android Auto also works wirelessly over Wi-Fi and Bluetooth. Apple CarPlay
+is wireless only and needs an accessory identity you supply.
 
 ## Quick start
 

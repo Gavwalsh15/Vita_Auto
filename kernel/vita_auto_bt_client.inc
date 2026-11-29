@@ -13,10 +13,10 @@
 #define BTC_SCID_RFCOMM   0x0080
 #define BTC_SCID_SDP      0x0081
 #define BTC_CHANNEL_DEFAULT 1       // where iPhones put the iAP2 service
-#define BTC_SDP_WAIT_US   1500000   // open the DLC without SDP after this
+#define BTC_SDP_VERDICT_US 4000000  // no SDP answer by then: not an iPhone
 #define BTC_OPEN_DELAY_US 300000    // let the link settle after it connects
 #define BTC_INITIAL_CREDITS 128
-#define BTC_CREDIT_BATCH  32        // hand credits back once this many frames came in
+#define BTC_CREDIT_BATCH  32
 #define BTC_RING_SLOTS    16
 #define BTC_CAPTURE_BYTES 1536
 #define BTC_FRAME_PAYLOAD 120       // keeps RFCOMM's length field to one octet
@@ -57,7 +57,8 @@ static volatile uint32_t g_btcDcidRfcomm;
 static volatile uint32_t g_btcDcidSdp;
 static volatile uint32_t g_btcChannel = BTC_CHANNEL_DEFAULT;
 static volatile uint32_t g_btcDlci;
-static volatile uint32_t g_btcMuxUpUs;
+static volatile uint32_t g_btcSdpStartUs;
+static volatile int g_btcRfcommOpened;
 static volatile int g_btcPipeUp;
 static volatile int g_btcTxCredits;
 static volatile int g_btcRxConsumed;
@@ -177,7 +178,9 @@ static void btcResetState(void)
     g_btcDcidSdp = 0;
     g_btcChannel = BTC_CHANNEL_DEFAULT;
     g_btcDlci = 0;
-    g_btcMuxUpUs = 0;
+    g_btcSdpStartUs = 0;
+    g_btcRfcommOpened = 0;
+    g_btcIphone = 0;
     g_btcPipeUp = 0;
     g_btcTxCredits = 0;
     g_btcRxConsumed = 0;
@@ -200,13 +203,32 @@ static void btcOpen(uint32_t mac0, uint32_t mac1)
     }
     g_btcConn = conn;
     btcMark(VITA_AUTO_IAP2_CONN);
-    g_btcOpenResult = btcOpenChannel(conn, BTC_PSM_RFCOMM, BTC_SCID_RFCOMM);
-    btcOpenChannel(conn, BTC_PSM_SDP, BTC_SCID_SDP);
+    // second RFCOMM channel would fight an Android phone's own session.
+    g_btcOpenResult = btcOpenChannel(conn, BTC_PSM_SDP, BTC_SCID_SDP);
+    g_btcSdpStartUs = ksceKernelGetSystemTimeLow();
     g_btcUnlock();
-    vitaUsbLogInfo("[VitaAutoBT] iAP2 client: dialled the phone (%d)\n", g_btcOpenResult);
+    vitaUsbLogInfo("[VitaAutoBT] iAP2 client: asked the phone for its services (%d)\n", g_btcOpenResult);
 }
 
-// SABM on DLCI 0 starts the multiplexer once both RFCOMM directions are configured.
+static void btcNotIphone(void)
+{
+    btcMark(VITA_AUTO_IAP2_NO_SERVICE);
+    btcQuiesce();
+    vitaUsbLogInfo("[VitaAutoBT] iAP2 client: the phone has no iAP2 service\n");
+}
+
+static void btcTryOpenRfcomm(void)
+{
+    if (!g_btcIphone || g_btcRfcommOpened || g_btcConn == NULL)
+        return;
+    if (g_btcLock() != 0)
+        return;
+    g_btcOpenResult = btcOpenChannel(g_btcConn, BTC_PSM_RFCOMM, BTC_SCID_RFCOMM);
+    g_btcUnlock();
+    g_btcRfcommOpened = 1;
+    vitaUsbLogInfo("[VitaAutoBT] iAP2 client: dialled the iPhone (%d)\n", g_btcOpenResult);
+}
+
 static void btcTryStartMux(void)
 {
     uint8_t frame[4];
@@ -268,9 +290,15 @@ static void btcReadSdpAnswer(const uint8_t *data, int length)
             break;
         }
     }
-    if (channel != 0)
-        g_btcChannel = channel;
     btcMark(VITA_AUTO_IAP2_SDP_DONE);
+    if (channel == 0) {
+        btcNotIphone();
+        return;
+    }
+    g_btcChannel = channel;
+    g_btcIphone = 1;
+    btcMark(VITA_AUTO_IAP2_SERVICE);
+    btcWake();
 }
 
 static uint32_t btcAddressOctet(void)
@@ -278,14 +306,11 @@ static uint32_t btcAddressOctet(void)
     return 0x03u | (g_btcDlci << 2); // EA, command from the initiator, DLCI
 }
 
-// SABM on the iAP2 DLCI once the multiplexer is up and SDP named the channel (or had long enough to).
+// Waits for CarPlay to claim the stream
 static void btcTryOpenDlc(void)
 {
     uint8_t frame[4];
-    if (btcHas(VITA_AUTO_IAP2_SABM_DLC) || !btcHas(VITA_AUTO_IAP2_UA0))
-        return;
-    if (!btcHas(VITA_AUTO_IAP2_SDP_DONE) &&
-        (uint32_t)(ksceKernelGetSystemTimeLow() - g_btcMuxUpUs) < BTC_SDP_WAIT_US)
+    if (btcHas(VITA_AUTO_IAP2_SABM_DLC) || !btcHas(VITA_AUTO_IAP2_UA0) || !g_btcIphone || !g_btClaimed)
         return;
     g_btcDlci = g_btcChannel << 1;
     frame[0] = (uint8_t)btcAddressOctet();
@@ -378,15 +403,14 @@ static void btcHandleRfcomm(const BtcPdu *pdu, int length)
     const unsigned int address = d[8];
     const unsigned int control = d[9];
     const unsigned int dlci = address >> 2;
-    const unsigned int type = control & ~0x10u; // without the P/F bit
+    const unsigned int type = control & ~0x10u;
 
-    if (type == 0x63 && dlci == 0) {            // UA on DLCI 0: multiplexer up
-        g_btcMuxUpUs = ksceKernelGetSystemTimeLow();
+    if (type == 0x63 && dlci == 0) {
         btcMark(VITA_AUTO_IAP2_UA0);
     } else if (type == 0x63 && dlci == g_btcDlci && g_btcDlci != 0) {
-        btcMark(VITA_AUTO_IAP2_UA_DLC);                  // iAP2 channel open
+        btcMark(VITA_AUTO_IAP2_UA_DLC);
         btcSendMsc(0);
-    } else if (type == 0x0f && dlci != 0) {     // DM: the phone refused
+    } else if (type == 0x0f && dlci != 0) {
         btcMark(VITA_AUTO_IAP2_DM);
     } else if (type == 0xef && dlci == 0 && length >= 13) {
         const unsigned int mcc = d[11];
@@ -453,6 +477,8 @@ static void btcDrain(void)
                 btcHandleRfcomm(pdu, length);
             else if (cid == BTC_SCID_SDP && pdu->data[8] == 0x07)
                 btcReadSdpAnswer(pdu->data, length);
+            else if (cid == BTC_SCID_SDP && pdu->data[8] == 0x01)
+                btcNotIphone();
         }
         __sync_synchronize();
         ++g_btcRingRead;
@@ -484,6 +510,14 @@ static int btcThreadMain(SceSize args, void *argp)
         if (g_btcConn == NULL)
             continue;
         btcDrain();
+        if (g_btcConn == NULL)
+            continue;
+        if (!btcHas(VITA_AUTO_IAP2_SDP_DONE) &&
+            (uint32_t)(ksceKernelGetSystemTimeLow() - g_btcSdpStartUs) >= BTC_SDP_VERDICT_US) {
+            btcNotIphone();
+            continue;
+        }
+        btcTryOpenRfcomm();
         btcTryStartMux();
         btcTrySdp();
         btcTryOpenDlc();

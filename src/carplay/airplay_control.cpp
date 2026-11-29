@@ -160,17 +160,15 @@ Plist format(int64_t type, const char* audioType, int64_t outputFormats, int64_t
     return entry;
 }
 
-Plist audioFormats(AudioOffer offer)
+Plist audioFormats(bool buffered)
 {
     const int64_t aacLc = 0x800000;
     const int64_t pcm = 0x3fc | 0xc000;
     const int64_t pcmMono = 0x154 | 0x4000;
-    const int64_t opus = offer == AudioOffer::Basic ? 0 : 0x70000000;
-    const bool microphone = offer == AudioOffer::Full;
-    const int64_t pcmInput = microphone ? pcmMono : 0;
-    const int64_t speechInput = microphone ? pcmMono | opus : 0;
+    const int64_t opus = 0x70000000;
+    const int64_t speechInput = pcmMono | opus;
     Plist list = Plist::array();
-    list.push(format(100, "compatibility", pcm, pcmInput))
+    list.push(format(100, "compatibility", pcm, pcmMono))
         .push(format(101, "compatibility", pcm))
         .push(format(100, "default", pcm | opus, speechInput))
         .push(format(100, "alert", pcm | opus))
@@ -179,6 +177,8 @@ Plist audioFormats(AudioOffer offer)
         .push(format(100, "speechRecognition", pcmMono | opus, speechInput))
         .push(format(101, "default", pcm | opus))
         .push(format(102, "media", aacLc));
+    if (buffered)
+        list.push(format(kStreamMainBufferedAudio, "media", aacLc));
     return list;
 }
 
@@ -240,6 +240,7 @@ int streamBit(int type)
     case kStreamMainHighAudio: return 2;
     case kStreamMainScreen: return 3;
     case kStreamAltScreen: return 4;
+    case kStreamMainBufferedAudio: return 5;
     default: return -1;
     }
 }
@@ -275,9 +276,12 @@ Plist buildInfo(const InfoConfig& c)
         .set("rightHandDrive", Plist::boolean(false))
         .set("keepAliveLowPower", Plist::boolean(false))
         .set("keepAliveSendStatsAsBody", Plist::boolean(false))
-        .set("modes", modes())
-        .set("audioLatencies", audioLatencies())
-        .set("audioFormats", audioFormats(c.audioOffer));
+        .set("modes", modes());
+    if (c.audioOnVita) {
+        info.set("audioLatencies", audioLatencies()).set("audioFormats", audioFormats(c.bufferedMusic));
+        if (c.bufferedMusic)
+            info.set("mainBufferedInfo", Plist::dict());
+    }
     Plist extended = Plist::array();
     extended.push(Plist::string("vocoderInfo")).push(Plist::string("enhancedRequestCarUI"));
     Plist displays = Plist::array();
@@ -466,6 +470,20 @@ int Control::handle(const RtspRequest& request, Bytes& body, const char*& conten
         return handleTeardown(request);
     if (strcmp(method, "SET_PARAMETER") == 0)
         return 200;
+    if (strcmp(method, "SETRATE") == 0 || strcmp(method, "SETRATEANCHORTIME") == 0 ||
+        strcmp(method, "GETANCHOR") == 0 || strcmp(method, "FLUSHBUFFERED") == 0) {
+        Plist params;
+        if (!request.body.empty())
+            bplist_decode(request.body.data(), request.body.size(), params);
+        Plist reply;
+        host_.buffered_control(method, params, reply);
+        if (!reply.is(Plist::Type::Null)) {
+            if (!encodeReply(reply, body))
+                return 500;
+            contentType = PLIST_TYPE;
+        }
+        return 200;
+    }
 
     if (request.path_ends_with("/pair-setup") || request.path_ends_with("/pair-verify")) {
         const bool setup = request.path_ends_with("/pair-setup");
@@ -496,12 +514,16 @@ int Control::handle(const RtspRequest& request, Bytes& body, const char*& conten
         Plist command;
         if (bplist_decode(request.body.data(), request.body.size(), command)) {
             const Plist* type = command.get("type");
-            if (type != nullptr && type->is(Plist::Type::String) &&
-                strcmp(type->as_string(), "disableBluetooth") == 0)
+            const char* name = type != nullptr && type->is(Plist::Type::String) ? type->as_string() : "";
+            if (strcmp(name, "disableBluetooth") == 0)
                 bluetoothDisableRequested_ = true;
+            else if (strcmp(name, "duckAudio") == 0)
+                audioDucked_ = true;
+            else if (strcmp(name, "unduckAudio") == 0)
+                audioDucked_ = false;
         }
     }
-    return 200; // /command and /feedback are accepted
+    return 200;
 }
 
 int Control::handleSetup(const RtspRequest& request, Bytes& body)
@@ -539,6 +561,12 @@ int Control::handleSetup(const RtspRequest& request, Bytes& body)
                 const Plist* id = stream.get("streamConnectionID");
                 entry.set("streamConnectionID",
                           Plist::integer(id != nullptr && id->to_int(connection) ? connection : 0));
+            } else if (type == kStreamMainBufferedAudio) {
+                if (!config_.bufferedMusic || !media_.open_buffered(stream, dataPort))
+                    continue;
+                entry.set("type", Plist::integer(type))
+                    .set("dataPort", Plist::integer(dataPort))
+                    .set("audioBufferSize", Plist::integer(kBufferedAudioBytes));
             } else if (type == kStreamData) {
                 int64_t seed = 0;
                 const Plist* field = stream.get("seed");
@@ -581,6 +609,15 @@ int Control::handleSetup(const RtspRequest& request, Bytes& body)
     // without it the phone never opens that stream.
     Plist features = Plist::array();
     features.push(Plist::string("iAPChannel")).push(Plist::string("viewAreas"));
+    const Plist* proposed = setup.get("features");
+    for (size_t i = 0; config_.bufferedMusic && proposed != nullptr && proposed->is(Plist::Type::Array) &&
+                       i < proposed->size();
+         ++i) {
+        if (proposed->at(i).is(Plist::Type::String) && strcmp(proposed->at(i).as_string(), "mainBuffered") == 0) {
+            features.push(Plist::string("mainBuffered"));
+            break;
+        }
+    }
     reply.set("timingPort", Plist::integer(timingPort)).set("eventPort", Plist::integer(eventPort));
     // A phone that asks for low-power keep-alive wants a port to send its datagrams to.
     const Plist* lowPower = setup.get("keepAliveLowPower");
@@ -612,9 +649,9 @@ int Control::handleTeardown(const RtspRequest& request)
             }
         }
     }
-    if (!named) { // no streams named: the whole session ends
-        const int all[] = {kStreamMainAudio, kStreamAltAudio, kStreamMainHighAudio, kStreamMainScreen,
-                           kStreamAltScreen};
+    if (!named) {
+        const int all[] = {kStreamMainAudio, kStreamAltAudio, kStreamMainHighAudio, kStreamMainBufferedAudio,
+                           kStreamMainScreen, kStreamAltScreen};
         for (int type : all) {
             if (streamOpen(type)) {
                 markStream(type, false);

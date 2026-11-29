@@ -1,9 +1,7 @@
 # Wireless Android Auto (beta)
 
 This page is about Android Auto. Apple CarPlay ([carplay.md](carplay.md)) is wireless
-too and shares the Bluetooth stack and the Vita's access point described here, but it
-is a separate mode (`carplay=on`) and does not use the Headunit Server or the
-bootstrap below.
+too and shares the Bluetooth stack and the Vita's access point described here.
 
 Wireless mode connects over Wi-Fi instead of USB. Auto mode (the default) waits for
 USB and both wireless paths at once and uses whichever connects first:
@@ -48,7 +46,9 @@ Bluetooth list as **Vita Auto**.
    `wifi_password=your-wifi-password`.
 4. Open Vita Auto. When the paired phone connects, the Vita sends it its address
    and network details and listens on TCP port 5288; the phone opens the
-   connection and the session starts. `bluetooth=off` skips the bootstrap.
+   connection and the session starts. The USB mode skips the bootstrap.
+   The app remembers that phone (`last_phone`) and calls it when it next opens
+   (three tries, 20 s apart) unless a phone connects by itself first.
 
 The app sets the system device name to `bluetooth_name` (empty keeps yours) while
 enabled and restores it on exit, keeping the original in `original_device_name` so
@@ -66,16 +66,13 @@ are unconfirmed against a real phone.
 
 ## The Vita's own access point (experimental)
 
-For a car with no router and no developer menu: with `wifi_ap=on`, when the app
-opens and the Vita is **not** on any Wi-Fi network, it raises an access point and
-the bootstrap tells the phone to join that. If the Vita is already on a network,
-that network is used.
+For a car with no router and no developer menu: when the app opens and the Vita is
+**not** on any Wi-Fi network, it raises an access point and the bootstrap tells the
+phone to join that. If the Vita is already on a network, that network is used. The
+network is named after `bluetooth_name` and runs on channel 6.
 
 ```
-wifi_ap=on
-wifi_ap_ssid=Vita Auto
 wifi_ap_password=vitaauto    8-63 characters, WPA2 (empty = open network)
-wifi_ap_channel=6            1-11
 ```
 
 **Status:** works on 3.65: the AP comes up, a phone associates, gets a DHCP lease

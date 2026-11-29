@@ -9,7 +9,9 @@ for the code [architecture.md](architecture.md).
   CarPlay, an iPhone.
 - A USB data cable and an OTG/power arrangement that makes the phone see a stable
   5 V host. The Vita has no powered USB-A host port, so use a powered OTG adapter
-  or Y-cable (it also charges the Vita).
+  or Y-cable. The supply feeds the phone and the Vita together, so use a 2 A or
+  stronger one. The Vita does not normally charge in host mode; the plugin asks it
+  to, and the log line `direct-usb: power ...` shows whether it is charging.
 
 ```mermaid
 flowchart LR
@@ -41,16 +43,6 @@ The release zip holds three files; do not rename them.
 3. Reboot, open Vita Auto, connect the phone through the powered OTG setup, unlock
    it and accept any Android Auto prompts.
 
-## Android Auto or CarPlay
-
-The app runs one at a time, chosen by `carplay` in the settings file (below). With
-`carplay=off` (the default) it runs Android Auto over USB or wirelessly. With
-`carplay=on` it runs wireless CarPlay only: USB, the Headunit Server and the Android
-Auto Bluetooth bootstrap are not started, so an Android phone cannot connect. Press
-**Square** on the connection screen to switch (it is saved), or edit the setting and
-reopen the app. The USB plugin must be installed either way
-(CarPlay's Bluetooth and Wi-Fi access point live in it).
-
 ## Controls
 
 The connection screen shows the state (Waiting for phone, Connecting, ...) and two
@@ -62,10 +54,11 @@ changing each is shown beside it.
 - **Circle** exits from a connection/error screen or **Disconnected**.
 - **Start + Select** disconnects, including while streaming or waiting.
 - **Square** cycles the connection: Auto (USB, Wi-Fi or Bluetooth, first to appear),
-  USB only, Wi-Fi only (Headunit Server and Bluetooth), Apple CarPlay (wireless).
-- **Triangle** toggles **Music + Nav: Vita / Phone** while disconnected or on a
-  retry screen (it pauses automatic retries; press **Cross** to connect). To change
-  it mid-session: Start + Select, wait for **Disconnected**, Triangle, Cross.
+  USB only, Wi-Fi only (Headunit Server and Bluetooth).
+- **Triangle** toggles **Music + Nav: Vita / Phone** on any connection screen. While
+  waiting or connecting it reconnects with the new choice; on a retry screen it pauses
+  automatic retries (press **Cross** to connect). The phone only reads it when it
+  connects, so on the streaming screen disconnect first (Triangle is play/pause there).
   **Phone** leaves music and navigation to Android's own routing; system sounds and
   the microphone stay on the Vita.
 
@@ -93,15 +86,15 @@ with a description of each at the top (lines without `=` are comments):
 audio=vita              vita | phone
 connection=auto         auto | usb | wifi
 host=                   Headunit Server address (wireless.md)
-bluetooth=on            Bluetooth bootstrap (wireless.md)
-bluetooth_name=Vita Auto
+bluetooth_name=Vita Auto  also the name of the network the Vita hosts
 wifi_password=          network the phone is told to join (wireless.md)
-wifi_ap=off             Vita hosts the Wi-Fi network (wireless.md)
-wifi_ap_ssid=Vita Auto
-wifi_ap_password=vitaauto
-wifi_ap_channel=6
-carplay=off             on = Apple CarPlay instead of Android Auto (carplay.md)
-carplay_audio=full      full | opus | basic: audio formats CarPlay offers (carplay.md)
+wifi_ap_password=vitaauto  network the Vita hosts when it is on none (wireless.md)
+carplay_buffered=off    on = Apple Music sends music ahead over TCP, so short Wi-Fi gaps
+                        are not heard
+night_mode=auto         auto | day | night: dark maps and screens, CarPlay and Android Auto
+night_hours=19-7        when auto counts as night, on the Vita's clock
+duck_volume=25          music volume in percent while a navigation prompt plays (100: off)
+last_phone=             managed by the app: the phone Bluetooth calls at launch (empty: none)
 original_device_name=   managed by the app; leave it alone
 ```
 

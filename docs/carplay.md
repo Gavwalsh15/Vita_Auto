@@ -1,15 +1,19 @@
 # Apple CarPlay
 
-Wireless CarPlay only (no USB), enabled with `carplay=on` in the settings file. The
-app runs one protocol at a time, so while it is on Android Auto is not started (an
-Android phone cannot connect); press **Square** on the connection screen (or set it back to
-`off`) to use Android Auto ([setup.md](setup.md)). Device-tested: video, touch, audio, the
+Wireless CarPlay only (no USB). There is no CarPlay mode to switch on: in the AUTO and
+WI-FI modes the Vita asks every phone that links over Bluetooth
+for its services. An iPhone (it lists iAP2) goes to CarPlay; any other phone gets
+Android Auto. When the iPhone leaves, the app waits for any phone again
+([setup.md](setup.md)). `audio=phone` leaves the audio formats out of `/info`, so the
+iPhone plays music, navigation and calls itself. Device-tested: video, touch, audio, the
 iAP2 tunnel, pairing and a clean exit work.
 
 ## Pipeline
 
-1. **Bluetooth iAP2.** The kernel module dials the paired iPhone, opens its iAP2
-   RFCOMM service and passes the bytes up (`kernel/vita_auto_bt_client.inc`).
+1. **Bluetooth iAP2.** The kernel module runs an SDP search on each phone that links.
+   Only one that lists the iAP2 service is dialled: it opens that RFCOMM service and
+   passes the bytes up (`kernel/vita_auto_bt_client.inc`). The Android Auto Bluetooth
+   wait sees the result and hands the link, still up, to CarPlay.
 2. **Identification and MFi auth.** The phone sends `0x1D00`; the Vita identifies as
    a wireless CarPlay accessory and runs the MFi exchange (`0xAA00`-`0xAA05`) with
    your identity.
@@ -55,8 +59,8 @@ at the phone's first authentication request. AirPlay pairing state is kept in
 
 - **Pair the iPhone first.** SceBt refuses unsupported device classes at pairing; use
   the "allow unsupported device" SceBt patch (VitaControl-style; not applied here).
-- **A network.** With the Vita off Wi-Fi the soft AP (`wifi_ap=on`, see
-  [wireless.md](wireless.md)) is used; on a router, the phone is told to join it and
+- **A network.** With the Vita off Wi-Fi it raises its own access point (see
+  [wireless.md](wireless.md)); on a router, the phone is told to join it and
   `wifi_password` must be set.
 
 ## Testing

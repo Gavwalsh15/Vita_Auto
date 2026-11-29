@@ -55,7 +55,24 @@ bool SessionMedia::open_audio(int type, const Plist &stream, uint32_t &data_port
     if (format) format->to_int(bits);
     audio_[audio_index(channel)].reset(type, key, static_cast<uint64_t>(bits));
     memset(key, 0, sizeof key);
+    if (type == kStreamMainAudio) mic_.configure(security_.shared_secret(), stream);
     return true;
+}
+
+bool SessionMedia::open_buffered(const Plist &stream, uint32_t &data_port) {
+    const Plist *shk = stream.get("shk");
+    if (!shk || !shk->is(Plist::Type::Data) || shk->byte_count() != 32) return false;
+    int64_t value = 0;
+    if (stream.get("ct") && (!stream.get("ct")->to_int(value) || value != 4)) return false;
+    if (stream.get("spf") && (!stream.get("spf")->to_int(value) || value != 1024)) return false;
+    int64_t bits = 0;
+    const Plist *format = stream.get("audioFormat");
+    if (format) format->to_int(bits);
+    if (audio_format_info(static_cast<uint64_t>(bits)).codec != AudioCodec::AacLc) return false;
+    buffered_.reset(shk->bytes(), static_cast<uint64_t>(bits));
+    if (host_.open(MediaChannel::Buffered, data_port)) return true;
+    buffered_.close();
+    return false;
 }
 
 void SessionMedia::close_stream(int type) {
@@ -64,6 +81,10 @@ void SessionMedia::close_stream(int type) {
         screen_open_ = false;
     } else if (type >= kStreamMainAudio && type <= kStreamMainHighAudio) {
         host_.close(audio_channel(type));
+        if (type == kStreamMainAudio) mic_.reset();
+    } else if (type == kStreamMainBufferedAudio) {
+        host_.close(MediaChannel::Buffered);
+        buffered_.close();
     }
 }
 

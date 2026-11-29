@@ -28,7 +28,7 @@ void writeLogLine(const char* text, bool reset)
     if (g_logFile < 0)
         return;
 
-    char output[258];
+    char output[514];
     const size_t length = std::strlen(text);
     const size_t copyLength = length < sizeof(output) - 2
         ? length
@@ -47,7 +47,7 @@ void vitaLogReset(void)
 
 void vitaLog(const char* format, ...)
 {
-    char line[256];
+    char line[512];
     va_list args;
 
     va_start(args, format);

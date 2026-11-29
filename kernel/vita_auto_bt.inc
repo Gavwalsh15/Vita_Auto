@@ -16,6 +16,7 @@
 
 #define BT_OPTION_CLIENT     0x4
 static volatile int g_btcEnabled;
+static volatile int g_btcIphone;
 static SceUID g_btcThread = -1;
 static int btcInstall(void);
 static void btcRemove(void);
@@ -68,7 +69,6 @@ static const uint8_t g_btSearchPatched[BT_SEARCH_SIZE] = {
     0x05, 0xf1, 0x01, 0x09, 0x4a, 0xf6, 0x01, 0x20,
 };
 static SceUID g_btSearchUid = -1;
-static volatile uint8_t g_btSearchSeen[64];
 static uint8_t g_btSearchWant[BT_SEARCH_SIZE];
 static uint8_t g_btSearchNew[BT_SEARCH_SIZE];
 
@@ -94,7 +94,6 @@ static volatile int g_btSearchVerified;
 static volatile int g_btState = VITA_AUTO_BT_OFF;
 static volatile int g_btFailureStage;
 static volatile int g_btFailureResult;
-static volatile uint32_t g_btEventCount;
 static uint32_t g_btOptions;
 static uint32_t g_btNextOptions;
 static volatile int g_btConfigChanged;
@@ -135,21 +134,6 @@ static SceUID g_btSenderHookUid = -1;
 static tai_hook_ref_t g_btRxHookRef;
 static SceUID g_btRxHookUid = -1;
 static volatile int g_btHookResult; // 0, or the first hook install error
-// The last data-DLCI send, as the sender found it (before the flow-ready fix).
-static volatile uint32_t g_btSenderCalls;
-static volatile uint32_t g_btDlcAddrByte; // RFCOMM address octet (DLCI in bits 2-7)
-static volatile uint32_t g_btDlcPending;  // [DLC+0x48]  bytes queued to send
-static volatile uint32_t g_btDlcCredits;  // [DLC+0x254] send credits
-static volatile uint32_t g_btDlcFlags;    // [DLC+0x260] flow flags
-// Incoming frames by dispatcher branch, and the last one no branch handled.
-static volatile uint32_t g_btRxDispCalls;
-static volatile uint32_t g_btRxToEnq;     // to the SPP receive ring (bit19)
-static volatile uint32_t g_btRxToCredit;  // to the credit handler
-static volatile uint32_t g_btRxRerouted;  // dropped data frames sent to the ring instead
-static volatile uint32_t g_btRxLastDesc;
-static volatile uint32_t g_btRxLastLen;
-static volatile uint32_t g_btRxLastB0;    // its first 8 bytes
-static volatile uint32_t g_btRxLastB1;
 static volatile int g_btPatchVerified; // 1 once the record reads back from SceBt
 static volatile uint32_t g_btPatchOffset;
 static char g_btWantedName[BT_NAME_MAX]; // Empty: leave the name alone
@@ -164,7 +148,6 @@ static volatile int g_btDiscoverableResult;
 static VitaAutoBtEvent g_btEventLog[BT_EVENT_LOG_SIZE];
 static volatile uint32_t g_btEventHead;
 static volatile uint32_t g_btEventTail;
-static volatile uint32_t g_btEventsDropped;
 static volatile int g_btPeerValid;
 static volatile uint32_t g_btPeerMac0;
 static volatile uint32_t g_btPeerMac1;
@@ -181,12 +164,6 @@ static SceUID g_btPatchUid = -1;
 static uint8_t g_btRxFifo[BT_RX_FIFO_SIZE];
 static volatile uint32_t g_btRxHead;
 static volatile uint32_t g_btRxTail;
-static volatile uint32_t g_btTxCalls;
-static volatile uint32_t g_btTxBytes;
-static volatile int g_btLastSendResult;
-static volatile uint32_t g_btRxCalls;
-static volatile uint32_t g_btRxBytes;
-static volatile int g_btLastRecvResult;
 static uint8_t g_btRecvChunk[BT_RECV_CHUNK] __attribute__((aligned(64)));
 static uint8_t g_btSendBuffer[BT_SEND_MAX] __attribute__((aligned(64)));
 
@@ -352,8 +329,6 @@ static int btPatchSearch(void)
 
     if (base == NULL || size < BT_SEARCH_AT + BT_SEARCH_SIZE)
         return -1;
-    for (uint32_t i = 0; i < sizeof(g_btSearchSeen); i++)
-        g_btSearchSeen[i] = base[BT_SEARCH_AT - 16 + i];
     if (g_btPatchOffset != BT_SEARCH_RECORD_AT)
         return -3;
     memcpy(g_btSearchWant, g_btSearchOriginal, BT_SEARCH_SIZE);
@@ -393,14 +368,8 @@ static int btPatchRfcomm(void)
 static int btSenderHook(int a0, int a1, int a2, int a3, int a4, int a5)
 {
     const uintptr_t dlc = (uintptr_t)(unsigned int)a1;
-    if (dlc != 0 && (((unsigned int)a2 >> 2) & 0x3f) != 0) {
-        g_btDlcAddrByte = (unsigned int)a2 & 0xff;
-        g_btDlcPending = *(volatile uint32_t *)(dlc + 0x48);
-        g_btDlcCredits = *(volatile uint8_t *)(dlc + 0x254);
-        g_btDlcFlags = *(volatile uint32_t *)(dlc + 0x260);
-        ++g_btSenderCalls;
-        *(volatile uint32_t *)(dlc + 0x260) = g_btDlcFlags | BT_RFCOMM_FLOW_READY;
-    }
+    if (dlc != 0 && (((unsigned int)a2 >> 2) & 0x3f) != 0)
+        *(volatile uint32_t *)(dlc + 0x260) |= BT_RFCOMM_FLOW_READY;
     return vitaAutoHookContinue(g_btSenderHookRef, a0, a1, a2, a3, a4, a5);
 }
 
@@ -409,11 +378,10 @@ static int btRxDispHook(int a0, int a1, int a2, int a3)
     unsigned int desc = (unsigned int)a1;
     const unsigned int len = (unsigned int)a3;
     int routed = 1;
-    ++g_btRxDispCalls;
     if (desc & 0x10000) {
         // -> 0x020118e4
     } else if (desc & 0x2000000c) {
-        ++g_btRxToCredit; // -> 0x02007984
+        // -> 0x02007984
     } else if (desc & 0x2000) {
         // -> 0x0200b630
     } else if (desc & 0x1000) {
@@ -421,21 +389,12 @@ static int btRxDispHook(int a0, int a1, int a2, int a3)
     } else if (desc & 0x300) {
         // -> 0x020137b0
     } else if (desc & BT_RFCOMM_DESC_SPP) {
-        ++g_btRxToEnq; // -> 0x0201ad58, the SPP receive ring
+        // -> 0x0201ad58, the SPP receive ring
     } else {
         routed = 0; // the dispatcher would drop it
     }
-    if (!routed && len != 0 && len <= 0x400 && a2 != 0) {
-        const uintptr_t p = (uintptr_t)(unsigned int)a2;
-        g_btRxLastDesc = desc;
-        g_btRxLastLen = len;
-        g_btRxLastB0 = len >= 4 ? *(volatile uint32_t *)p : 0;
-        g_btRxLastB1 = len >= 8 ? *(volatile uint32_t *)(p + 4) : 0;
-        if (desc & BT_RFCOMM_DESC_DATA) {
-            a1 = (int)(desc | BT_RFCOMM_DESC_SPP);
-            ++g_btRxRerouted;
-        }
-    }
+    if (!routed && len != 0 && len <= 0x400 && a2 != 0 && (desc & BT_RFCOMM_DESC_DATA))
+        a1 = (int)(desc | BT_RFCOMM_DESC_SPP);
     return vitaAutoHookContinue(g_btRxHookRef, a0, a1, a2, a3, 0, 0);
 }
 
@@ -490,14 +449,10 @@ static int btCallback(int notifyId, int notifyCount, int notifyArg, void *common
     if (ret <= 0)
         return 0;
 
-    ++g_btEventCount;
     {
-        // Raw copy for the app log; full means the app is not draining.
         const uint32_t head = g_btEventHead;
         const uint32_t next = (head + 1) % BT_EVENT_LOG_SIZE;
-        if (next == g_btEventTail) {
-            ++g_btEventsDropped;
-        } else {
+        if (next != g_btEventTail) {
             g_btEventLog[head].timeMs = ksceKernelGetSystemTimeLow() / 1000;
             memcpy(g_btEventLog[head].data, ev.data, sizeof(ev.data));
             __sync_synchronize();
@@ -550,16 +505,13 @@ static void btTryDiscoverable(void)
 static void btPollReceive(void)
 {
     int ret;
-    if (!g_btClaimed || !g_btPeerValid || g_btcEnabled)
-        return; // In client mode the iAP2 thread fills the FIFO
+    if (!g_btClaimed || !g_btPeerValid || g_btcIphone)
+        return;
     ret = ksceBtRecvSpp(
         (int)g_btPeerMac0, (int)g_btPeerMac1, (int)g_btRecvChunk, BT_RECV_CHUNK);
-    g_btRxCalls++;
-    g_btLastRecvResult = ret;
     if (ret > BT_RECV_CHUNK)
         ret = BT_RECV_CHUNK;
     if (ret > 0) {
-        g_btRxBytes += (uint32_t)ret;
         btFifoPush(g_btRecvChunk, (uint32_t)ret);
         btWakeReader(BT_READ_RX);
     }
@@ -581,15 +533,12 @@ static int btWorkerMain(SceSize args, void *argp)
         btFail(result, g_btFailureResult);
         return 0;
     }
-    // Without this the phone's search finds no channel, but pairing and the link still work: not fatal.
     g_btSearchResult = btPatchSearch();
-    // Optional: the hooks go in only once the patch confirms this is the firmware their offsets came from.
     if (g_btOptions & BT_OPTION_RFCOMM) {
         g_btRfcommResult = btPatchRfcomm();
         if (g_btRfcommResult == 0)
             g_btHookResult = btHookRfcomm();
     }
-    // Needs the search patch's check of the firmware, so it comes after it.
     if (g_btOptions & BT_OPTION_CLIENT)
         btcInstall();
 
@@ -610,8 +559,7 @@ static int btWorkerMain(SceSize args, void *argp)
     for (;;) {
         unsigned int out = 0;
         SceUInt timeout = BT_POLL_US;
-        // Poll only while a session owns the link, else sleep until an event, claim or exit (also wake to retry discoverable).
-        const int polling = g_btClaimed && g_btPeerValid && !g_btcEnabled;
+        const int polling = g_btClaimed && g_btPeerValid && !g_btcIphone;
         if (!polling && !g_btDiscoverable)
             timeout = BT_DISCOVERABLE_RETRY_US;
         ksceKernelWaitEventFlagCB(g_btWorkerFlags, BT_FLAG_EXIT | BT_FLAG_WAKE,
@@ -624,8 +572,7 @@ static int btWorkerMain(SceSize args, void *argp)
             ksceKernelDelayThread(BT_POLL_US);
         btPollReceive();
     }
-    // Unregister must run on the thread that registered (SceBt keys callbacks by thread); from Disable it leaked
-    // a slot per run until registering failed (0x802f0c02).
+
     ksceBtUnregisterCallback(g_btCallback);
     return 0;
 }
@@ -700,11 +647,6 @@ static void btTeardown(void)
         g_btRxHookUid = -1;
     }
     g_btHookResult = 0;
-    g_btSenderCalls = 0;
-    g_btRxDispCalls = 0;
-    g_btRxToEnq = 0;
-    g_btRxToCredit = 0;
-    g_btRxRerouted = 0;
     if (g_btSearchUid >= 0) {
         taiInjectReleaseForKernel(g_btSearchUid);
         g_btSearchUid = -1;
@@ -739,9 +681,7 @@ static int btEnable(void)
     g_btConfigChanged = 0;
     g_btFailureStage = VITA_AUTO_BT_FAILURE_NONE;
     g_btFailureResult = 0;
-    g_btEventCount = 0;
     g_btEventTail = g_btEventHead; // No worker yet, so nothing is producing.
-    g_btEventsDropped = 0;
     ksceKernelClearEventFlag(g_btWorkerFlags, 0);
     g_btState = VITA_AUTO_BT_WAITING;
     g_btWorker = ksceKernelCreateThread(
@@ -773,13 +713,8 @@ static int btStart(void)
         return -1;
     if (!claimTransport(VITA_AUTO_TRANSPORT_BT))
         return VITA_AUTO_ERROR_TRANSPORT_BUSY;
-    btFifoReset();
-    g_btTxCalls = 0;
-    g_btTxBytes = 0;
-    g_btLastSendResult = 0;
-    g_btRxCalls = 0;
-    g_btRxBytes = 0;
-    g_btLastRecvResult = 0;
+    if (!g_btcIphone)
+        btFifoReset();
     g_btClaimed = 1;
     ksceKernelSetEventFlag(g_btWorkerFlags, BT_FLAG_WAKE);
     return 0;
@@ -829,7 +764,7 @@ static int btWrite(const void *userBuffer, uint32_t length)
     if (userBuffer == NULL || length == 0 || length > BT_SEND_MAX ||
         !g_btClaimed || !g_btPeerValid)
         return -1;
-    if (g_btcEnabled)
+    if (g_btcIphone)
         return btcWrite(userBuffer, length);
     if (!__sync_bool_compare_and_swap(&g_btWriteBusy, 0, 1))
         return 0;
@@ -840,10 +775,6 @@ static int btWrite(const void *userBuffer, uint32_t length)
     result = ksceBtSendSpp(
         (int)g_btPeerMac0, (int)g_btPeerMac1, (int)g_btSendBuffer, (int)length);
     __sync_lock_release(&g_btWriteBusy);
-    g_btTxCalls++;
-    g_btLastSendResult = result;
-    if (result >= 0)
-        g_btTxBytes += length;
     return result < 0 ? result : (int)length;
 }
 
@@ -860,41 +791,17 @@ static int btGetInfo(VitaAutoBtInfo *userInfo)
     info.failureResult = g_btFailureResult;
     info.peerMac0 = g_btPeerMac0;
     info.peerMac1 = g_btPeerMac1;
-    info.eventCount = g_btEventCount;
-    info.txCalls = g_btTxCalls;
-    info.txBytes = g_btTxBytes;
-    info.lastSendResult = g_btLastSendResult;
-    info.rxCalls = g_btRxCalls;
-    info.rxBytes = g_btRxBytes;
-    info.lastRecvResult = g_btLastRecvResult;
     info.nameResult = g_btNameResult;
     info.nameChanged = g_btNameChanged;
-    for (uint32_t i = 0; i < sizeof(info.searchSeen); i++)
-        info.searchSeen[i] = g_btSearchSeen[i];
     info.searchPatched = g_btSearchVerified;
     info.searchResult = g_btSearchResult;
     info.rfcommPatched = g_btRfcommVerified;
     info.rfcommResult = g_btRfcommResult;
     info.rfcommHooked = g_btSenderHookUid >= 0 && g_btRxHookUid >= 0;
     info.rfcommHookResult = g_btHookResult;
-    info.rfcommSenderCalls = g_btSenderCalls;
-    info.dlcAddrByte = g_btDlcAddrByte;
-    info.dlcPending = g_btDlcPending;
-    info.dlcCredits = g_btDlcCredits;
-    info.dlcFlags = g_btDlcFlags;
-    info.rxDispCalls = g_btRxDispCalls;
-    info.rxToEnq = g_btRxToEnq;
-    info.rxToCredit = g_btRxToCredit;
-    info.rxLastDesc = g_btRxLastDesc;
-    info.rxLastLen = g_btRxLastLen;
-    info.rxLastB0 = g_btRxLastB0;
-    info.rxLastB1 = g_btRxLastB1;
-    info.rxRerouted = g_btRxRerouted;
     info.patchVerified = g_btPatchVerified;
-    info.patchOffset = g_btPatchOffset;
     info.discoverableResult = g_btDiscoverableResult;
     info.discoverable = g_btDiscoverable;
-    info.eventsDropped = g_btEventsDropped;
     memset(&info.iap2Installed, 0, sizeof(info) - __builtin_offsetof(VitaAutoBtInfo, iap2Installed));
     btcFillInfo(&info);
     return ksceKernelMemcpyKernelToUser(userInfo, &info, sizeof(info));
@@ -961,6 +868,13 @@ static int btDisconnect(uint32_t mac0, uint32_t mac1)
     if (g_btPeerValid && mac0 == g_btPeerMac0 && mac1 == g_btPeerMac1)
         btcQuiesce();
     return ksceBtStartDisconnect(mac0, mac1);
+}
+
+static int btConnect(uint32_t mac0, uint32_t mac1)
+{
+    if (g_btState != VITA_AUTO_BT_READY || g_btPeerValid || (mac0 == 0 && mac1 == 0))
+        return -1;
+    return ksceBtStartConnect(mac0, mac1);
 }
 
 static int btConnectState(uint32_t mac0, uint32_t mac1)

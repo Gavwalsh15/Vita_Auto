@@ -112,14 +112,15 @@ public:
     bool sendRotary(int32_t delta);
     bool sendShutdownRequest();
     bool sendPingRequest();
-    // Unsolicited video focus: projected true gains it (asks the phone for video),
-    // false releases it to NATIVE. Does nothing until the video channel is set up.
     bool sendVideoFocus(bool projected = true);
     bool sendMicrophone(
         const int16_t* samples,
         size_t sampleCount,
         uint64_t timestampUs
     );
+
+    bool setNight(bool night);
+    bool guidanceActive() const { return guidanceActive_; }
 
     bool microphoneOpen() const { return microphoneOpen_; }
     bool microphoneCanSend() const
@@ -204,7 +205,9 @@ private:
     uint32_t mediaSessions_[16] = {};
     uint32_t mediaMaxUnacked_ = 1;
     bool microphoneOpen_ = false;
-    // Supplied by the phone's microphone request, independently of our sink limit.
+    bool guidanceActive_ = false;
+    bool nightSensorStarted_ = false;
+    bool night_ = false;
     uint32_t microphoneMaxUnacked_ = 1;
     uint32_t microphoneFramesInFlight_ = 0;
     uint32_t microphoneFramesSent_ = 0;

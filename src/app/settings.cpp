@@ -25,9 +25,8 @@ void copyText(char* dest, size_t size, const char* value)
 
 const char* onOff(bool on) { return on ? "on" : "off"; }
 
-// The file is written in this order.
 const Entry ENTRIES[] = {
-    {"audio", "vita or phone (music and navigation)",
+    {"audio", "vita or phone (music and navigation, Android Auto and CarPlay)",
      [](Settings& s, const char* v) { s.audioOnVita = std::strcmp(v, "phone") != 0; },
      [](const Settings& s, char* o, size_t n) { copyText(o, n, s.audioOnVita ? "vita" : "phone"); }},
     {"connection", "auto, usb or wifi",
@@ -40,44 +39,58 @@ const Entry ENTRIES[] = {
     {"host", "phone IP for the Headunit Server when it is not the hotspot gateway",
      [](Settings& s, const char* v) { copyText(s.host, sizeof(s.host), v); },
      [](const Settings& s, char* o, size_t n) { copyText(o, n, s.host); }},
-    {"bluetooth", "on or off (Bluetooth wireless start)",
-     [](Settings& s, const char* v) { s.wireless.bluetooth = std::strcmp(v, "off") != 0; },
-     [](const Settings& s, char* o, size_t n) { copyText(o, n, onOff(s.wireless.bluetooth)); }},
-    {"carplay", "on or off (Apple CarPlay instead of Android Auto, see docs/carplay.md)",
-     [](Settings& s, const char* v) { s.carplay = std::strcmp(v, "on") == 0; },
-     [](const Settings& s, char* o, size_t n) { copyText(o, n, onOff(s.carplay)); }},
-    {"carplay_audio", "full, opus or basic",
+    {"carplay_buffered", "on or off (experiment: Apple Music sends music ahead, so Wi-Fi gaps are not heard)",
+     [](Settings& s, const char* v) { s.carplayBuffered = std::strcmp(v, "on") == 0; },
+     [](const Settings& s, char* o, size_t n) { copyText(o, n, onOff(s.carplayBuffered)); }},
+    {"night_mode", "auto, day or night (dark maps and screens; auto follows night_hours)",
      [](Settings& s, const char* v) {
-         s.carplayAudio = std::strcmp(v, "basic") == 0 ? carplay::AudioOffer::Basic
-             : std::strcmp(v, "opus") == 0 ? carplay::AudioOffer::Opus
-             : carplay::AudioOffer::Full;
+         s.night.mode = std::strcmp(v, "day") == 0 ? common::NightMode::Day
+             : std::strcmp(v, "night") == 0 ? common::NightMode::Night
+             : common::NightMode::Auto;
      },
-     [](const Settings& s, char* o, size_t n) { copyText(o, n, carplay::audioOfferName(s.carplayAudio)); }},
-    {"bluetooth_name", "name shown to phones while the app is open, empty keeps the Vita name",
+     [](const Settings& s, char* o, size_t n) { copyText(o, n, common::nightModeName(s.night.mode)); }},
+    {"night_hours", "when auto is night on the Vita's clock, e.g. 19-7 for 19:00 to 07:00",
+     [](Settings& s, const char* v) {
+         int from = 0, to = 0;
+         if (std::sscanf(v, "%d-%d", &from, &to) == 2 && from >= 0 && from < 24 && to >= 0 && to < 24) {
+             s.night.fromHour = static_cast<uint8_t>(from);
+             s.night.toHour = static_cast<uint8_t>(to);
+         }
+     },
+     [](const Settings& s, char* o, size_t n) {
+         std::snprintf(o, n, "%u-%u", static_cast<unsigned>(s.night.fromHour), static_cast<unsigned>(s.night.toHour));
+     }},
+    {"duck_volume", "0-100: music volume in percent while a navigation prompt plays (100: no ducking)",
+     [](Settings& s, const char* v) {
+         const int percent = std::atoi(v);
+         if (percent >= 0 && percent <= 100)
+             s.duckPercent = static_cast<uint8_t>(percent);
+     },
+     [](const Settings& s, char* o, size_t n) { std::snprintf(o, n, "%u", static_cast<unsigned>(s.duckPercent)); }},
+    {"bluetooth_name", "name shown to phones and of the network the Vita hosts, empty keeps the Vita name",
      [](Settings& s, const char* v) { copyText(s.wireless.bluetoothName, sizeof(s.wireless.bluetoothName), v); },
      [](const Settings& s, char* o, size_t n) { copyText(o, n, s.wireless.bluetoothName); }},
     {"wifi_password", "password of the Wi-Fi network the Vita is on (sent to the phone)",
      [](Settings& s, const char* v) { copyText(s.wireless.wifiPassword, sizeof(s.wireless.wifiPassword), v); },
      [](const Settings& s, char* o, size_t n) { copyText(o, n, s.wireless.wifiPassword); }},
-    {"wifi_ap", "on or off (experiment: with no Wi-Fi network, the Vita hosts one for the phone)",
-     [](Settings& s, const char* v) { s.wireless.wifiAp = std::strcmp(v, "on") == 0; },
-     [](const Settings& s, char* o, size_t n) { copyText(o, n, onOff(s.wireless.wifiAp)); }},
-    {"wifi_ap_ssid", "name of the network the Vita hosts",
-     [](Settings& s, const char* v) {
-         if (v[0] != '\0')
-             copyText(s.wireless.wifiApSsid, sizeof(s.wireless.wifiApSsid), v);
-     },
-     [](const Settings& s, char* o, size_t n) { copyText(o, n, s.wireless.wifiApSsid); }},
-    {"wifi_ap_password", "empty for an open network, else 8-63 characters",
+    {"wifi_ap_password", "password of the network the Vita hosts when it is on none: empty for open, else 8-63 characters",
      [](Settings& s, const char* v) { copyText(s.wireless.wifiApPassword, sizeof(s.wireless.wifiApPassword), v); },
      [](const Settings& s, char* o, size_t n) { copyText(o, n, s.wireless.wifiApPassword); }},
-    {"wifi_ap_channel", "1-11",
+    {"last_phone", "set by the app: the phone Bluetooth calls when the app opens (empty: none)",
      [](Settings& s, const char* v) {
-         const int channel = std::atoi(v);
-         if (channel >= 1 && channel <= 11)
-             s.wireless.wifiApChannel = channel;
+         unsigned mac0 = 0, mac1 = 0;
+         if (std::sscanf(v, "%8x:%8x", &mac0, &mac1) == 2) {
+             s.wireless.lastPhone[0] = mac0;
+             s.wireless.lastPhone[1] = mac1;
+         }
      },
-     [](const Settings& s, char* o, size_t n) { std::snprintf(o, n, "%d", s.wireless.wifiApChannel); }},
+     [](const Settings& s, char* o, size_t n) {
+         if ((s.wireless.lastPhone[0] | s.wireless.lastPhone[1]) == 0)
+             copyText(o, n, "");
+         else
+             std::snprintf(o, n, "%08x:%08x", static_cast<unsigned>(s.wireless.lastPhone[0]),
+                           static_cast<unsigned>(s.wireless.lastPhone[1]));
+     }},
     {"original_device_name", "set by the app, do not edit",
      [](Settings& s, const char* v) { copyText(s.wireless.recoverDeviceName, sizeof(s.wireless.recoverDeviceName), v); },
      [](const Settings& s, char* o, size_t n) { copyText(o, n, s.wireless.recoverDeviceName); }},

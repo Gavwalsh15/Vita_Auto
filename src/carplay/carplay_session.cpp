@@ -1,10 +1,15 @@
 #include "carplay/carplay_session_impl.h"
 
+#include "common/byte_order.h"
+#include "common/night_mode.h"
+
 #include "inputs/vita_input.h"
 #include "logger/vita_log.h"
 #include "transport/net_socket.h"
+#include "video/video_pipeline.h"
 
 #include <psp2/kernel/rng.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -23,9 +28,11 @@ constexpr uint16_t TIMING_PORT = 7010;
 constexpr uint16_t AUDIO_CONTROL_PORT = 7201;
 constexpr uint16_t TUNNEL_PORT = 7130;
 constexpr uint16_t KEEPALIVE_PORT = 7012;
+constexpr uint16_t BUFFERED_PORT = 7104;
 constexpr uint16_t AUDIO_PORTS[3] = {7200, 7202, 7203};
 
 constexpr size_t RX_LIMIT_PER_PASS = 256 * 1024;
+constexpr uint64_t RELISTEN_DELAY_US = 500000;
 constexpr uint64_t TIMING_INTERVAL_US = 1000000;
 constexpr uint64_t SUMMARY_INTERVAL_US = 10000000;
 
@@ -35,11 +42,6 @@ constexpr size_t PACKAGE_HEADER = 32;
 constexpr size_t PACKAGE_TYPE_OFFSET = 16;
 constexpr uint32_t PACKAGE_COMM = 0x636f6d6d;
 constexpr uint32_t MAX_PACKAGE = 4 * 1024 * 1024;
-
-uint32_t readBe32(const uint8_t* p)
-{
-    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
-}
 
 } // namespace
 
@@ -90,7 +92,8 @@ bool Session::Impl::begin()
         std::snprintf(bluetoothAddress, sizeof(bluetoothAddress), "%s", deviceId);
     info.bluetoothMac = bluetoothAddress;
     info.sourceVersion = config.handoff.sourceVersion;
-    info.audioOffer = config.audioOffer;
+    info.bufferedMusic = config.bufferedMusic;
+    info.audioOnVita = config.audioOnVita;
 
     constexpr int64_t NTP_TO_UNIX_SECONDS = 2208988800ll;
     const int64_t unixSeconds = static_cast<int64_t>(std::time(nullptr));
@@ -98,19 +101,19 @@ bool Session::Impl::begin()
         ? (unixSeconds + NTP_TO_UNIX_SECONDS) * 1000000000ll - static_cast<int64_t>(nowUs()) * 1000
         : 0;
 
-    const int control = listenOn("carplay_control", config.handoff.airplayPort);
-    if (control < 0)
+    if (!listenControl())
         return false;
-    watch(ControlListen, control);
     begun = true;
-    vitaLog("carplay: AirPlay receiver listening on %s:%u (device %s, audio offer %s)", config.handoff.ip,
-            static_cast<unsigned>(config.handoff.airplayPort), deviceId, audioOfferName(config.audioOffer));
+    vitaLog("carplay: AirPlay receiver listening on %s:%u (device %s, audio %s)", config.handoff.ip,
+            static_cast<unsigned>(config.handoff.airplayPort), deviceId,
+            config.audioOnVita ? "on the Vita" : "on the phone");
     return true;
 }
 
 void Session::Impl::end()
 {
     closeConnection("shutdown");
+    microphone.stop();
     closeSlot(ControlListen);
     if (epoll >= 0) {
         sceNetEpollDestroy(epoll);
@@ -143,15 +146,24 @@ void Session::Impl::closeConnection(const char* why)
             conn->media.audio_packets());
     if (conn->security.paired() && !conn->saved)
         saveState();
-    for (Slot slot : {ControlConn, EventListen, Event, ScreenListen, Screen, TunnelListen, Tunnel, UdpTiming,
-                      UdpAudioMain, UdpAudioAlt, UdpAudioHigh, UdpAudioControl, UdpKeepAlive})
-        closeSlot(slot);
+    for (int slot = ControlConn; slot < SlotCount; ++slot)
+        closeSlot(static_cast<Slot>(slot));
+    music.close();
+    bufferedHeld = false;
+    stopMicrophone();
     conn.reset();
+    nightSent = -1;
+    ducked = false;
     for (audio::Stream& stream : audioStreams) {
         stream.logStats("carplay");
         stream.reset();
     }
     audioUnsupported = 0;
+    for (bool& has : audioHasRtp)
+        has = false;
+    audioRepeats = 0;
+    audioJumps = 0;
+    audioPeakMs = 0;
     knob = core::KnobState{};
     inputs::setReady(false);
 }
@@ -210,53 +222,80 @@ void Session::Impl::flush()
     }
 }
 
-void Session::Impl::acceptOn(Slot listen, Slot connection, const char* what)
+bool Session::Impl::listenControl()
+{
+    const int control = listenOn("carplay_control", config.handoff.airplayPort);
+    if (control < 0)
+        return false;
+    watch(ControlListen, control);
+    return true;
+}
+
+void Session::Impl::acceptFailed(Slot listen, int error)
+{
+    ++acceptFailures;
+    if (acceptFailures <= 3 || acceptFailures % 50 == 0)
+        vitaLog("carplay: accept on slot %d failed 0x%08x (%u times); closing that listener",
+                static_cast<int>(listen), static_cast<unsigned>(error), static_cast<unsigned>(acceptFailures));
+    closeSlot(listen);
+    if (listen == ControlListen)
+        relistenAtUs = nowUs() + RELISTEN_DELAY_US;
+}
+
+bool Session::Impl::acceptOn(Slot listen, Slot connection, const char* what)
 {
     SceNetSockaddrIn peer{};
     unsigned int length = sizeof(peer);
     const int accepted = sceNetAccept(fds[listen], reinterpret_cast<SceNetSockaddr*>(&peer), &length);
-    if (accepted < 0)
-        return;
+    if (accepted < 0) {
+        if (accepted != static_cast<int>(SCE_NET_ERROR_EAGAIN))
+            acceptFailed(listen, accepted);
+        return false;
+    }
+    if (connection == ControlConn) {
+        // A new control connection means a new session: drop the old one first.
+        closeConnection("new connection");
+        conn.reset(new Conn(*this));
+        conn->peer = peer.sin_addr;
+    }
     const int one = 1;
     sceNetSetsockopt(accepted, SCE_NET_SOL_SOCKET, SCE_NET_SO_NBIO, &one, sizeof(one));
     sceNetSetsockopt(accepted, SCE_NET_IPPROTO_TCP, SCE_NET_TCP_NODELAY, &one, sizeof(one));
-    if (connection == Screen) {
+    if (connection == Screen || connection == Buffered) {
         const int buffer = 256 * 1024;
         sceNetSetsockopt(accepted, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVBUF, &buffer, sizeof(buffer));
     }
     watch(connection, accepted);
-    if (connection == ControlConn)
-        conn->peer = peer.sin_addr;
     vitaLog("carplay: phone connected to the %s port", what);
+    return true;
 }
 
 void Session::Impl::handleSlot(Slot slot)
 {
     switch (slot) {
     case ControlListen:
-        // A new control connection means a new session: drop the old one first.
-        if (conn != nullptr)
-            closeConnection("new connection");
-        conn.reset(new Conn(*this));
         acceptOn(ControlListen, ControlConn, "AirPlay control");
         break;
     case EventListen:
-        acceptOn(EventListen, Event, "event");
-        if (conn != nullptr && fds[Event] >= 0)
+        if (acceptOn(EventListen, Event, "event") && conn != nullptr)
             conn->events.start(conn->security.shared_secret());
         break;
     case ScreenListen:
-        acceptOn(ScreenListen, Screen, "screen");
-        if (conn != nullptr && fds[Screen] >= 0)
+        if (acceptOn(ScreenListen, Screen, "screen") && conn != nullptr)
             conn->media.screen_connected();
         break;
     case TunnelListen:
         acceptOn(TunnelListen, Tunnel, "iAP2 tunnel");
         break;
+    case BufferedListen:
+        if (acceptOn(BufferedListen, Buffered, "buffered audio"))
+            bufferedHeld = false;
+        break;
     case ControlConn:
     case Event:
     case Screen:
     case Tunnel:
+    case Buffered:
         readStream(slot);
         break;
     default:
@@ -269,6 +308,15 @@ void Session::Impl::readStream(Slot slot)
 {
     size_t total = 0;
     while (fds[slot] >= 0 && conn != nullptr && total < RX_LIMIT_PER_PASS) {
+        if (slot == Buffered && music.full()) {
+            // Left unread, the socket's window closes and the phone waits.
+            SceNetEpollEvent want{};
+            want.events = SCE_NET_EPOLLERR | SCE_NET_EPOLLHUP;
+            want.data.u32 = static_cast<uint32_t>(Buffered);
+            sceNetEpollControl(epoll, SCE_NET_EPOLL_CTL_MOD, fds[Buffered], &want);
+            bufferedHeld = true;
+            return;
+        }
         const int got = sceNetRecv(fds[slot], rx.data(), rx.size(), 0);
         if (got == static_cast<int>(SCE_NET_ERROR_EAGAIN))
             return;
@@ -295,6 +343,12 @@ void Session::Impl::readStream(Slot slot)
         case Event: onEventData(rx.data(), static_cast<size_t>(got)); break;
         case Screen: onScreenData(rx.data(), static_cast<size_t>(got)); break;
         case Tunnel: onTunnelData(rx.data(), static_cast<size_t>(got)); break;
+        case Buffered:
+            if (!conn->media.feed_buffered(rx.data(), static_cast<size_t>(got))) {
+                vitaLog("carplay: buffered audio stream error");
+                closeSlot(Buffered);
+            }
+            break;
         default: break;
         }
     }
@@ -380,14 +434,14 @@ void Session::Impl::onTunnelData(const uint8_t* data, size_t size)
     const uint8_t* plain = conn->tunnelPlain.data();
     const size_t length = conn->tunnelPlain.size();
     while (length - offset >= PACKAGE_HEADER) {
-        const uint32_t packageSize = readBe32(plain + offset);
+        const uint32_t packageSize = common::readBe32(plain + offset);
         if (packageSize < PACKAGE_HEADER || packageSize > MAX_PACKAGE) {
             offset = length;
             break;
         }
         if (length - offset < packageSize)
             break;
-        if (readBe32(plain + offset + PACKAGE_TYPE_OFFSET) == PACKAGE_COMM)
+        if (common::readBe32(plain + offset + PACKAGE_TYPE_OFFSET) == PACKAGE_COMM)
             conn->tunnel->feed(plain + offset + PACKAGE_HEADER, packageSize - PACKAGE_HEADER, now);
         offset += packageSize;
     }
@@ -430,25 +484,79 @@ void Session::Impl::sendTiming(uint64_t now)
                  sizeof(to));
 }
 
+void Session::Impl::syncNightMode(uint64_t now)
+{
+    if (conn == nullptr || !conn->events.ready() || (nightSent >= 0 && now < nextNightCheckUs))
+        return;
+    nextNightCheckUs = now + 1000000;
+    const bool night = common::isNight(config.night);
+    if (nightSent == static_cast<int>(night))
+        return;
+    Bytes out;
+    if (!conn->events.nightMode(night, out))
+        return;
+    queue(Event, out);
+    nightSent = night;
+    vitaLog("carplay: %s mode (night_mode=%s)", night ? "night" : "day", common::nightModeName(config.night.mode));
+}
+
+void Session::Impl::resumeBuffered()
+{
+    if (!bufferedHeld || fds[Buffered] < 0 || music.full())
+        return;
+    bufferedHeld = false;
+    SceNetEpollEvent want{};
+    want.events = SCE_NET_EPOLLIN | SCE_NET_EPOLLERR | SCE_NET_EPOLLHUP;
+    want.data.u32 = static_cast<uint32_t>(Buffered);
+    sceNetEpollControl(epoll, SCE_NET_EPOLL_CTL_MOD, fds[Buffered], &want);
+    readStream(Buffered);
+}
+
+void Session::Impl::syncDucking()
+{
+    const bool wanted = conn != nullptr && conn->control.audioDucked();
+    if (wanted == ducked)
+        return;
+    ducked = wanted;
+    audioStreams[0].setDucked(ducked, config.duckPercent);
+    audioStreams[2].setDucked(ducked, config.duckPercent);
+    music.setDucked(ducked, config.duckPercent);
+    if (VITA_AUTO_VERBOSE_LOGGING)
+        vitaLog("carplay: music %s for a prompt", ducked ? "ducked" : "restored");
+}
+
 void Session::Impl::summary(uint64_t now)
 {
     if (conn == nullptr || now < nextSummaryUs)
         return;
     nextSummaryUs = now + SUMMARY_INTERVAL_US;
-    uint32_t played = 0, dropped = 0;
+    uint32_t played = 0, dropped = 0, underruns = 0, overflows = 0;
     for (const audio::Stream& stream : audioStreams) {
         played += stream.packets();
         dropped += stream.dropped();
+        underruns += stream.underruns();
+        overflows += stream.overflows();
     }
     dropped += audioUnsupported;
+    if (music.active())
+        vitaLog("carplay: buffered music %u frames in, %u ms queued, %u rejected",
+                conn->media.buffered().packets(), music.queuedMs(), conn->media.buffered().rejected());
+    const video::pipeline::Counts video = video::pipeline::counts();
     vitaLog("carplay: paired=%d verified=%d recording=%d events=%d screen: configs=%u frames=%u "
-            "submitted=%u audio=%u (played %u, dropped %u) hid=%u clock=%s (%u answers) tunnel=%s",
+            "submitted=%u decoded=%u shown=%u queued=%u audio=%u (played %u, dropped %u, underruns %u, "
+            "overflows %u, repeats %u, jumps %u, peak %ums) mic=%u hid=%u clock=%s (%u answers) tunnel=%s busiest=%ums",
             conn->security.paired(), conn->security.verified(), conn->media.recording(),
             conn->events.ready(), conn->media.configs(), conn->media.frames(), videoFrames,
-            conn->media.audio_packets(), played, dropped, hidSent,
+            static_cast<unsigned>(video.decoded), static_cast<unsigned>(video.shown),
+            static_cast<unsigned>(video.queued),
+            conn->media.audio_packets(), played, dropped, underruns, overflows, audioRepeats, audioJumps,
+            audioPeakMs, micSent, hidSent,
             conn->media.clock().synced() ? "synced" : "no",
             static_cast<unsigned>(conn->media.clock().responses()),
-            conn->tunnel ? (conn->tunnel->authSucceeded() ? "authenticated" : "up") : "none");
+            conn->tunnel ? (conn->tunnel->authSucceeded() ? "authenticated" : "up") : "none",
+            static_cast<unsigned>(busiestUs / 1000));
+    busiestUs = 0;
+    audioPeakMs = 0;
 }
 
 void Session::Impl::service(uint32_t waitUs)
@@ -457,16 +565,34 @@ void Session::Impl::service(uint32_t waitUs)
         return;
     SceNetEpollEvent events[8];
     const int count = sceNetEpollWait(epoll, events, 8, waitUs);
+    const uint64_t workStartUs = nowUs();
     for (int i = 0; i < count; ++i) {
         const uint32_t slot = events[i].data.u32;
-        if (slot < SlotCount && fds[slot] >= 0)
+        if (slot >= SlotCount || fds[slot] < 0)
+            continue;
+        const bool listener = slot == ControlListen || slot == EventListen || slot == ScreenListen ||
+                              slot == TunnelListen || slot == BufferedListen;
+        if (listener && (events[i].events & (SCE_NET_EPOLLERR | SCE_NET_EPOLLHUP)) != 0)
+            acceptFailed(static_cast<Slot>(slot), static_cast<int>(events[i].events));
+        else
             handleSlot(static_cast<Slot>(slot));
     }
     const uint64_t now = nowUs();
+    if (relistenAtUs != 0 && now >= relistenAtUs) {
+        relistenAtUs = 0;
+        if (!listenControl())
+            relistenAtUs = now + RELISTEN_DELAY_US;
+    }
     sendTiming(now);
     pumpTunnel();
     drainInput();
+    pumpMicrophone(now);
+    music.pump(now);
+    resumeBuffered();
+    syncNightMode(now);
+    syncDucking();
     flush();
+    busiestUs = std::max(busiestUs, static_cast<uint32_t>(nowUs() - workStartUs));
     summary(now);
 }
 
@@ -494,6 +620,13 @@ bool Session::Impl::open(core::MediaChannel channel, uint32_t& port)
         slot = UdpAudioHigh; port = AUDIO_PORTS[2]; fd = udpOn("carplay_audio2", AUDIO_PORTS[2]); break;
     case core::MediaChannel::AudioControl:
         slot = UdpAudioControl; port = AUDIO_CONTROL_PORT; fd = udpOn("carplay_audioctl", AUDIO_CONTROL_PORT); break;
+    case core::MediaChannel::Buffered: {
+        slot = BufferedListen; port = BUFFERED_PORT; fd = listenOn("carplay_buffered", BUFFERED_PORT);
+        const core::AudioFormatInfo format = conn != nullptr ? conn->media.buffered().format() : core::AudioFormatInfo{};
+        if (fd >= 0)
+            music.open(format.sample_rate, static_cast<uint8_t>(format.channels));
+        break;
+    }
     }
     if (fd < 0)
         return false;
@@ -511,6 +644,12 @@ void Session::Impl::close(core::MediaChannel channel)
     case core::MediaChannel::AudioAlt: closeSlot(UdpAudioAlt); break;
     case core::MediaChannel::AudioMainHigh: closeSlot(UdpAudioHigh); break;
     case core::MediaChannel::AudioControl: closeSlot(UdpAudioControl); break;
+    case core::MediaChannel::Buffered:
+        closeSlot(BufferedListen);
+        closeSlot(Buffered);
+        music.close();
+        bufferedHeld = false;
+        break;
     }
 }
 

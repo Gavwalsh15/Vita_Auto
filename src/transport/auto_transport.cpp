@@ -12,7 +12,7 @@ AutoTransport::AutoTransport(const Options& options)
     : useUsb_(options.usb),
       useHeadunitServer_(options.headunitServer),
       tcp_(options.wifiHostOverride),
-      wireless_(options.wireless)
+      wireless_(options.wireless, options.bluetooth)
 {
 }
 
@@ -34,6 +34,7 @@ bool AutoTransport::open(bool (*cancelled)())
 {
     clearError();
     active_ = nullptr;
+    carplayPhone_ = false;
     // The USB wake call is only safe once USB has actually connected.
     Transport::setWakeHandler(nullptr);
 
@@ -111,6 +112,12 @@ bool AutoTransport::open(bool (*cancelled)())
                 }
                 active_ = &wireless_.transport();
                 return true;
+            case WirelessBootstrap::Result::Iphone:
+                wireless_.handOffToCarplay();
+                usb_.close();
+                tcp_.close();
+                carplayPhone_ = true;
+                return false;
             case WirelessBootstrap::Result::Failed:
                 if (cancelled())
                     return false;

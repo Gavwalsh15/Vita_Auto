@@ -2,7 +2,8 @@
 
 Vita Auto is a Vita app, a user-mode bridge and a kernel plugin. The app owns the
 session and presentation and runs one protocol at a time: Android Auto (USB or
-wireless) or, with `carplay=on`, wireless Apple CarPlay. The kernel plugin owns USB
+wireless) or wireless Apple CarPlay, picked by the phone that links over Bluetooth.
+The kernel plugin owns USB
 host mode, Android Open Accessory setup, bulk pipes, the Bluetooth stack (Android
 Auto's bootstrap and CarPlay's iAP2 link) and the Wi-Fi access point.
 

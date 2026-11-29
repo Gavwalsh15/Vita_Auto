@@ -9,6 +9,10 @@ public:
 
     bool enable(const char* tag, const char* name, const char* recoverOriginal, uint32_t options);
     void disable(const char* tag);
+
+    void detach();
+    void setReconnect(const uint32_t phone[2]);
+    void rememberPeer();
     bool enabled() const { return enabled_; }
 
     enum class Status { Starting, Ready, Failed };
@@ -22,6 +26,12 @@ private:
     void noteName(const VitaAutoBtInfo& info);
     bool readInfo(VitaAutoBtInfo& info);
     void logEvents();
+    void reconnect();
+
+    uint32_t reconnect_[2] = {};
+    uint32_t reconnectTries_ = 0;
+    uint64_t nextReconnectUs_ = 0;
+    uint32_t peer_[2] = {};
 
     const char* tag_ = "bt";
     bool summaryLogged_ = false;

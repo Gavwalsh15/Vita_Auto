@@ -1,5 +1,6 @@
 #include "carplay/bonjour.h"
 
+#include "common/byte_order.h"
 #include "logger/vita_log.h"
 
 #include <psp2/kernel/threadmgr.h>
@@ -38,20 +39,6 @@ const uint8_t CONTROL_SERVICE[] = {13, '_', 'c', 'a', 'r', 'p', 'l', 'a', 'y', '
 const uint8_t AIRPLAY_SERVICE[] = {8, '_', 'a', 'i', 'r', 'p', 'l', 'a', 'y',
                                    4, '_', 't', 'c', 'p', 5,   'l', 'o', 'c', 'a', 'l', 0};
 const uint8_t LOCAL_DOMAIN[] = {5, 'l', 'o', 'c', 'a', 'l', 0};
-
-uint16_t be16(const uint8_t* p) { return static_cast<uint16_t>((p[0] << 8) | p[1]); }
-
-void putBe16(uint8_t* p, uint16_t value)
-{
-    p[0] = static_cast<uint8_t>(value >> 8);
-    p[1] = static_cast<uint8_t>(value);
-}
-
-void putBe32(uint8_t* p, uint32_t value)
-{
-    putBe16(p, static_cast<uint16_t>(value >> 16));
-    putBe16(p + 2, static_cast<uint16_t>(value));
-}
 
 bool sameName(const uint8_t* a, size_t aLength, const uint8_t* b, size_t bLength)
 {
@@ -138,22 +125,22 @@ void describePacket(const uint8_t* p, size_t length, char* out, size_t capacity)
         if (n > 0)
             used = std::min(capacity - 1, used + static_cast<size_t>(n));
     };
-    const unsigned questions = be16(p + 4);
-    const unsigned records = be16(p + 6) + be16(p + 8) + be16(p + 10);
+    const unsigned questions = common::readBe16(p + 4);
+    const unsigned records = common::readBe16(p + 6) + common::readBe16(p + 8) + common::readBe16(p + 10);
     size_t at = 12;
     uint8_t name[NAME_MAX_WIRE + 1];
     size_t nameLength = 0, next = 0;
     for (unsigned i = 0; i < questions && i < 8; ++i) {
         if (!readName(p, length, at, name, nameLength, next) || next + 4 > length)
             return;
-        add('q', name, nameLength, be16(p + next));
+        add('q', name, nameLength, common::readBe16(p + next));
         at = next + 4;
     }
     for (unsigned i = 0; i < records && i < 12; ++i) {
         if (!readName(p, length, at, name, nameLength, next) || next + 10 > length)
             return;
-        add('a', name, nameLength, be16(p + next));
-        at = next + 10 + be16(p + next + 8);
+        add('a', name, nameLength, common::readBe16(p + next));
+        at = next + 10 + common::readBe16(p + next + 8);
         if (at > length)
             return;
     }
@@ -401,13 +388,13 @@ void Bonjour::sendQuery(const uint8_t* name, size_t nameLength, const uint16_t* 
     if (querySocket_ < 0 || count == 0 || count > 4)
         return;
     uint8_t packet[12 + 4 * (NAME_MAX_WIRE + 4)] = {};
-    putBe16(packet + 4, static_cast<uint16_t>(count));
+    common::writeBe16(packet + 4, static_cast<uint16_t>(count));
     size_t at = 12;
     for (size_t i = 0; i < count; ++i) {
         std::memcpy(packet + at, name, nameLength);
         at += nameLength;
-        putBe16(packet + at, types[i]);
-        putBe16(packet + at + 2, 1); // class IN
+        common::writeBe16(packet + at, types[i]);
+        common::writeBe16(packet + at + 2, 1); // class IN
         at += 4;
     }
     SceNetSockaddrIn to;
@@ -430,8 +417,8 @@ void Bonjour::sendServiceQuery()
 
 void Bonjour::parseAnswer(const uint8_t* p, size_t length, uint32_t from)
 {
-    const unsigned questions = be16(p + 4);
-    const unsigned records = be16(p + 6) + be16(p + 8) + be16(p + 10);
+    const unsigned questions = common::readBe16(p + 4);
+    const unsigned records = common::readBe16(p + 6) + common::readBe16(p + 8) + common::readBe16(p + 10);
     size_t at = 12;
     uint8_t name[NAME_MAX_WIRE + 1];
     size_t nameLength = 0, next = 0;
@@ -455,8 +442,8 @@ void Bonjour::parseAnswer(const uint8_t* p, size_t length, uint32_t from)
         at = next;
         if (at + 10 > length)
             return;
-        const uint16_t type = be16(p + at);
-        const size_t rdLength = be16(p + at + 8);
+        const uint16_t type = common::readBe16(p + at);
+        const size_t rdLength = common::readBe16(p + at + 8);
         const size_t rdata = at + 10;
         if (rdata + rdLength > length)
             return;
@@ -471,7 +458,7 @@ void Bonjour::parseAnswer(const uint8_t* p, size_t length, uint32_t from)
             break;
         case TypeSrv:
             if (rdLength >= 7 && isControlInstance(name, nameLength)) {
-                port = be16(p + rdata + 4);
+                port = common::readBe16(p + rdata + 4);
                 sawSrv = true;
             }
             break;
@@ -650,7 +637,7 @@ int Bonjour::probeMain()
 
 void Bonjour::answerQuestion(const uint8_t* p, size_t length, uint32_t from, uint16_t fromPort)
 {
-    const unsigned questions = be16(p + 4);
+    const unsigned questions = common::readBe16(p + 4);
     size_t at = 12;
     uint8_t name[NAME_MAX_WIRE + 1];
     size_t nameLength = 0, next = 0;
@@ -658,7 +645,7 @@ void Bonjour::answerQuestion(const uint8_t* p, size_t length, uint32_t from, uin
     for (unsigned i = 0; i < questions && i < 8; ++i) {
         if (!readName(p, length, at, name, nameLength, next) || next + 4 > length)
             return;
-        const uint16_t type = be16(p + next);
+        const uint16_t type = common::readBe16(p + next);
         at = next + 4;
         if (sameName(name, nameLength, AIRPLAY_SERVICE, sizeof(AIRPLAY_SERVICE))) {
             ptr = ptr || type == TypePtr || type == TypeAny;
@@ -675,7 +662,7 @@ void Bonjour::answerQuestion(const uint8_t* p, size_t length, uint32_t from, uin
     // answer by unicast, with its id and question repeated.
     const bool legacy = fromPort != MDNS_PORT;
     if (legacy)
-        sendRecords(ptr, instance, host, from, fromPort, p + 12, at - 12, questions, be16(p));
+        sendRecords(ptr, instance, host, from, fromPort, p + 12, at - 12, questions, common::readBe16(p));
     else
         sendRecords(ptr, instance, host, 0, 0, nullptr, 0, 0, 0);
 }
@@ -686,9 +673,9 @@ void Bonjour::sendRecords(bool ptr, bool instance, bool host, uint32_t to, uint1
     if (listenSocket_ < 0)
         return;
     uint8_t packet[1024] = {};
-    putBe16(packet, id);
-    putBe16(packet + 2, 0x8400); // response, authoritative
-    putBe16(packet + 4, static_cast<uint16_t>(echoCount));
+    common::writeBe16(packet, id);
+    common::writeBe16(packet + 2, 0x8400); // response, authoritative
+    common::writeBe16(packet + 4, static_cast<uint16_t>(echoCount));
     size_t at = 12;
     if (echoLength > 0 && echoLength < 256) {
         std::memcpy(packet + at, echo, echoLength);
@@ -701,10 +688,10 @@ void Bonjour::sendRecords(bool ptr, bool instance, bool host, uint32_t to, uint1
             return;
         std::memcpy(packet + at, owner, ownerLength);
         at += ownerLength;
-        putBe16(packet + at, type);
-        putBe16(packet + at + 2, flush ? 0x8001 : 1);
-        putBe32(packet + at + 4, ttl);
-        putBe16(packet + at + 8, static_cast<uint16_t>(rdLength));
+        common::writeBe16(packet + at, type);
+        common::writeBe16(packet + at + 2, flush ? 0x8001 : 1);
+        common::writeBe32(packet + at + 4, ttl);
+        common::writeBe16(packet + at + 8, static_cast<uint16_t>(rdLength));
         std::memcpy(packet + at + 10, rdata, rdLength);
         at += 10 + rdLength;
         ++count;
@@ -715,7 +702,7 @@ void Bonjour::sendRecords(bool ptr, bool instance, bool host, uint32_t to, uint1
                instanceNameLength_);
     if (ptr || instance) {
         uint8_t srv[6 + sizeof(hostName_)] = {};
-        putBe16(srv + 4, service_.port); // priority 0, weight 0
+        common::writeBe16(srv + 4, service_.port); // priority 0, weight 0
         std::memcpy(srv + 6, hostName_, hostNameLength_);
         record(instanceName_, instanceNameLength_, TypeSrv, true, TTL_HOST, srv, 6 + hostNameLength_);
 
@@ -724,7 +711,7 @@ void Bonjour::sendRecords(bool ptr, bool instance, bool host, uint32_t to, uint1
     if (ptr || instance || host)
         record(hostName_, hostNameLength_, TypeA, true, TTL_HOST, reinterpret_cast<const uint8_t*>(&local_), 4);
 
-    putBe16(packet + 6, static_cast<uint16_t>(count));
+    common::writeBe16(packet + 6, static_cast<uint16_t>(count));
     SceNetSockaddrIn dest;
     if (to == 0) {
         multicastGroup(dest);

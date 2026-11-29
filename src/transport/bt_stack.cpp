@@ -1,13 +1,18 @@
 #include "transport/bt_stack.h"
 
+#include <psp2/kernel/threadmgr.h>
+
 #include "transport/wireless_status.h"
 
 #include "logger/vita_log.h"
+#include "transport/plugin_watch.h"
 #include "vita_auto_usb.h"
 
 namespace {
 
 constexpr const char* CLIENT_BRIDGE_PATH = "app0:vita_auto_usb_client.suprx";
+constexpr uint32_t RECONNECT_TRIES = 3;
+constexpr uint64_t RECONNECT_INTERVAL_US = 20000000;
 
 // Names for the event ids seen so far; the rest are logged as "?". These come
 // from what the logs showed, not from documentation, so treat them as hints.
@@ -43,6 +48,7 @@ bool BtStack::enable(const char* tag, const char* name, const char* recoverOrigi
         vitaLog("%s: client bridge unavailable (0x%08x)", tag, static_cast<unsigned>(loadResult));
         return false;
     }
+    plugin_watch::start();
     // The name must be handed over before Enable: the plugin renames the Vita
     // while it sets Bluetooth up.
     const int nameResult = vitaAutoBtConfigureName(name != nullptr ? name : "",
@@ -77,6 +83,42 @@ void BtStack::disable(const char* tag)
         wireless_status::publishName(wireless_status::NameState::Restored, "");
         nameChanged_ = false;
     }
+}
+
+void BtStack::setReconnect(const uint32_t phone[2])
+{
+    reconnect_[0] = phone[0];
+    reconnect_[1] = phone[1];
+    reconnectTries_ = 0;
+    nextReconnectUs_ = 0;
+}
+
+void BtStack::rememberPeer()
+{
+    if ((peer_[0] | peer_[1]) != 0)
+        wireless_status::publishPhone(peer_[0], peer_[1]);
+}
+
+void BtStack::reconnect()
+{
+    if ((reconnect_[0] | reconnect_[1]) == 0 || reconnectTries_ >= RECONNECT_TRIES)
+        return;
+    const uint64_t nowUs = sceKernelGetSystemTimeWide();
+    if (nowUs < nextReconnectUs_)
+        return;
+    ++reconnectTries_;
+    nextReconnectUs_ = nowUs + RECONNECT_INTERVAL_US;
+    const int result = vitaAutoBtConnect(reconnect_[0], reconnect_[1]);
+    vitaLog("%s: calling the last phone (try %u of %u, result 0x%08x)", tag_,
+            static_cast<unsigned>(reconnectTries_), static_cast<unsigned>(RECONNECT_TRIES),
+            static_cast<unsigned>(result));
+}
+
+void BtStack::detach()
+{
+    release();
+    enabled_ = false;
+    nameChanged_ = false;
 }
 
 int BtStack::claim()
@@ -129,6 +171,13 @@ BtStack::Status BtStack::poll(VitaAutoBtInfo& info)
                 info.iap2Installed ? "running" : "not running", info.iap2InstallResult);
     }
     noteName(info);
+    if (info.peerValid) {
+        peer_[0] = info.peerMac0;
+        peer_[1] = info.peerMac1;
+        reconnectTries_ = RECONNECT_TRIES;
+    } else {
+        reconnect();
+    }
     return Status::Ready;
 }
 

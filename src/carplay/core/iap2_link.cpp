@@ -1,6 +1,8 @@
 // Port of DiPlay's Iap2LinkEngine
 #include "iap2_link.h"
 
+#include "common/byte_order.h"
+
 namespace carplay::core {
 
 const uint8_t kIap2Marker[6] = {0xff, 0x55, 0x02, 0x00, 0xee, 0x10};
@@ -23,8 +25,6 @@ constexpr uint16_t kDefaultRetransmissionTimeoutMs = 4000;
 constexpr uint8_t kDefaultMaxRetransmissions = 4;
 constexpr uint8_t kDefaultMaxAcknowledgements = 3;
 constexpr int kAckSlack = 10;
-
-uint16_t read_u16(const uint8_t *bytes) { return static_cast<uint16_t>((bytes[0] << 8) | bytes[1]); }
 
 bool checksum_valid(const uint8_t *bytes, size_t length) {
     unsigned sum = 0;
@@ -73,9 +73,9 @@ bool Iap2SyncPayload::decode(const uint8_t *bytes, size_t length, Iap2SyncPayloa
     if (length < kSynchronizationFixedBytes || bytes[0] != kSynchronizationVersion) return false;
     Iap2SyncPayload decoded;
     decoded.max_outgoing = bytes[1];
-    decoded.max_length = read_u16(bytes + 2);
-    decoded.retransmission_timeout_ms = read_u16(bytes + 4);
-    decoded.acknowledgement_timeout_ms = read_u16(bytes + 6);
+    decoded.max_length = common::readBe16(bytes + 2);
+    decoded.retransmission_timeout_ms = common::readBe16(bytes + 4);
+    decoded.acknowledgement_timeout_ms = common::readBe16(bytes + 6);
     decoded.max_retransmissions = bytes[8];
     decoded.max_acknowledgements = bytes[9];
     for (size_t offset = kSynchronizationFixedBytes;
@@ -238,7 +238,7 @@ bool Iap2Link::parse_available(int64_t now_ms) {
     if (receive_size() < kIap2LinkHeaderBytes) return discarded;
     const uint8_t *raw = receive_ + receive_head_;
     bool header_ok = checksum_valid(raw, kIap2LinkHeaderBytes);
-    Header header = {read_u16(raw + 2), raw[4], raw[5], raw[6], raw[7]};
+    Header header = {common::readBe16(raw + 2), raw[4], raw[5], raw[6], raw[7]};
     receive_discard(kIap2LinkHeaderBytes);
     if (!header_ok || header.length < kIap2LinkHeaderBytes) return true;
     if (header.length == kIap2LinkHeaderBytes) {

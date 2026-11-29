@@ -2,13 +2,12 @@
 
 namespace video {
 
-// One setting shown as a row of choices with the active one highlighted.
 struct ChoiceRow {
     const char* name;
     const char* const* choices;
     int count;
     int selected;
-    const char* hint; // Button prompt shown after the choices; may be empty.
+    const char* hint;
 };
 
 // Draw through libvita2d's double-buffered display path using the Vita default

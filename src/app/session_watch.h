@@ -7,7 +7,6 @@
 
 namespace app {
 
-// The video-side checks every session loop makes, whichever protocol feeds it.
 struct SessionWatch {
     // No first picture within startTimeoutUs of startedAtUs is an error; 0 disables that.
     uint64_t startedAtUs = 0;
@@ -19,7 +18,6 @@ struct SessionWatch {
         int detail = 0;
     };
 
-    // The error that should end the session, or AppError::None to carry on.
     Verdict check(uint64_t nowUs) const
     {
         const video::pipeline::Failure failure = video::pipeline::failure();

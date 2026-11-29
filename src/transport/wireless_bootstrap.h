@@ -7,19 +7,20 @@
 
 class WirelessBootstrap {
 public:
-    enum class Result { Waiting, Connected, Stopped, Failed };
+    enum class Result { Waiting, Connected, Iphone, Stopped, Failed };
 
-    explicit WirelessBootstrap(const WirelessConfig& config)
-        : config_(config), listener_("", LISTEN_PORT) {}
+    WirelessBootstrap(const WirelessConfig& config, bool enabled)
+        : config_(config), enabled_(enabled), listener_("", LISTEN_PORT) {}
     ~WirelessBootstrap() { end(); }
 
-    bool enabled() const { return config_.bluetooth; }
+    bool enabled() const { return enabled_; }
 
     bool begin(bool (*cancelled)());
     Result poll(bool (*cancelled)());
 
     Transport& transport() { return listener_; }
     void handOff();
+    void handOffToCarplay();
     void end();
 
     app::AppError lastAppError() const { return listener_.lastAppError(); }
@@ -29,6 +30,7 @@ private:
     static constexpr uint16_t LISTEN_PORT = 5288;
 
     WirelessConfig config_;
+    bool enabled_;
     TcpTransport listener_;
     BtBootstrap bt_;
     PhoneNetwork network_;

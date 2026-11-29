@@ -39,7 +39,6 @@ private:
     bool initNetwork();
     OpenPoll pollListen(uint64_t nowUs);
     void closeListen();
-    // AppError::None on success; otherwise why no host could be found.
     app::AppError lookupHost(int* detail);
     OpenPoll startAttempt(uint64_t nowUs);
     OpenPoll finishAttempt();
