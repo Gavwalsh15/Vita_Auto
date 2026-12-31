@@ -26,7 +26,8 @@ public:
 
     ~BtBootstrap() { end(); }
 
-    bool begin(const char* name, const char* recoverOriginal, const uint32_t lastPhone[2]);
+    bool begin(const char* name, const char* recoverOriginal, const uint32_t lastPhone[2],
+               bool recoverEarlyLink);
     State poll(const WifiNetInfo& net, uint16_t port, const char* password);
     void handOff();
     void detach();

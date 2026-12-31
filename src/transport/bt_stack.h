@@ -11,7 +11,7 @@ public:
     void disable(const char* tag);
 
     void detach();
-    void setReconnect(const uint32_t phone[2]);
+    void setReconnect(const uint32_t phone[2], bool recoverEarlyLink = false);
     void rememberPeer();
     bool enabled() const { return enabled_; }
 
@@ -31,6 +31,8 @@ private:
     uint32_t reconnect_[2] = {};
     uint32_t reconnectTries_ = 0;
     uint64_t nextReconnectUs_ = 0;
+    enum class EarlyLink { Off, Check, Waiting };
+    EarlyLink earlyLink_ = EarlyLink::Off;
     uint32_t peer_[2] = {};
 
     const char* tag_ = "bt";

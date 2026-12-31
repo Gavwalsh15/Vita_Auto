@@ -138,10 +138,11 @@ void logBytes(const char* prefix, const uint8_t* data, size_t size)
 
 } // namespace
 
-bool BtBootstrap::begin(const char* name, const char* recoverOriginal, const uint32_t lastPhone[2])
+bool BtBootstrap::begin(const char* name, const char* recoverOriginal, const uint32_t lastPhone[2],
+                        bool recoverEarlyLink)
 {
     end();
-    stack_.setReconnect(lastPhone);
+    stack_.setReconnect(lastPhone, recoverEarlyLink);
     if (!stack_.enable("bt-bootstrap", name, recoverOriginal, BT_OPTIONS)) {
         state_ = State::Failed;
         wireless_status::publish(Progress::Failed, -1);

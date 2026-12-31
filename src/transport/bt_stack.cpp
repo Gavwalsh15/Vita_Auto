@@ -13,6 +13,14 @@ namespace {
 constexpr const char* CLIENT_BRIDGE_PATH = "app0:vita_auto_usb_client.suprx";
 constexpr uint32_t RECONNECT_TRIES = 3;
 constexpr uint64_t RECONNECT_INTERVAL_US = 20000000;
+constexpr uint64_t LINK_GRACE_US = 2000000;
+constexpr unsigned ALREADY_CONNECTED = 0x802f020au; // SCE_BT_ERROR_CONNECT_START_CONNECTED
+
+bool phoneConnected(int state)
+{
+    // SceBt reports 6 on a connected POCO F9 Ultra and 5 on other phones.
+    return state == 5 || state == 6;
+}
 
 // Names for the event ids seen so far; the rest are logged as "?". These come
 // from what the logs showed, not from documentation, so treat them as hints.
@@ -85,12 +93,13 @@ void BtStack::disable(const char* tag)
     }
 }
 
-void BtStack::setReconnect(const uint32_t phone[2])
+void BtStack::setReconnect(const uint32_t phone[2], bool recoverEarlyLink)
 {
     reconnect_[0] = phone[0];
     reconnect_[1] = phone[1];
     reconnectTries_ = 0;
     nextReconnectUs_ = 0;
+    earlyLink_ = recoverEarlyLink ? EarlyLink::Check : EarlyLink::Off;
 }
 
 void BtStack::rememberPeer()
@@ -106,9 +115,38 @@ void BtStack::reconnect()
     const uint64_t nowUs = sceKernelGetSystemTimeWide();
     if (nowUs < nextReconnectUs_)
         return;
+
+    // Bluetooth can reconnect before the plugin registers its callback.
+    // Wait for a late peer event before renewing a link to the saved phone.
+    const auto a = reconnect_[0], b = reconnect_[1];
+    const int state = earlyLink_ == EarlyLink::Off ? 0 : vitaAutoBtConnectState(a, b);
+    const int result = phoneConnected(state) ? static_cast<int>(ALREADY_CONNECTED)
+                                            : vitaAutoBtConnect(a, b);
+    if (earlyLink_ != EarlyLink::Off && state != 2 &&
+        static_cast<unsigned>(result) == ALREADY_CONNECTED) {
+        nextReconnectUs_ = nowUs + LINK_GRACE_US;
+        if (earlyLink_ == EarlyLink::Check) {
+            earlyLink_ = EarlyLink::Waiting;
+            vitaLog("%s: saved phone already connected, waiting for link event", tag_);
+            return;
+        }
+
+        // Check for a racing callback or another owner after the SceBt calls.
+        // Only one reset per attempt, even if Disconnect fails.
+        earlyLink_ = EarlyLink::Off;
+        VitaAutoBtInfo fresh{};
+        if (claimed_ || !readInfo(fresh) || fresh.state != VITA_AUTO_BT_READY ||
+            fresh.peerValid || fresh.claimed)
+            return;
+        const int drop = vitaAutoBtDisconnect(a, b);
+        vitaLog("%s: renewing early Bluetooth link (result 0x%08x)", tag_,
+                static_cast<unsigned>(drop));
+        return;
+    }
+
+    earlyLink_ = EarlyLink::Off;
     ++reconnectTries_;
     nextReconnectUs_ = nowUs + RECONNECT_INTERVAL_US;
-    const int result = vitaAutoBtConnect(reconnect_[0], reconnect_[1]);
     vitaLog("%s: calling the last phone (try %u of %u, result 0x%08x)", tag_,
             static_cast<unsigned>(reconnectTries_), static_cast<unsigned>(RECONNECT_TRIES),
             static_cast<unsigned>(result));
@@ -175,7 +213,7 @@ BtStack::Status BtStack::poll(VitaAutoBtInfo& info)
         peer_[0] = info.peerMac0;
         peer_[1] = info.peerMac1;
         reconnectTries_ = RECONNECT_TRIES;
-    } else {
+    } else if (info.state == VITA_AUTO_BT_READY && !info.claimed && !claimed_) {
         reconnect();
     }
     return Status::Ready;

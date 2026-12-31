@@ -7,7 +7,8 @@ bool WirelessBootstrap::begin(bool (*cancelled)())
     apUp_ = false;
     // Bluetooth needs a listener to hand the phone, so both must start.
     if (!listener_.beginOpen(cancelled) ||
-        !bt_.begin(config_.bluetoothName, config_.recoverDeviceName, config_.lastPhone)) {
+        !bt_.begin(config_.bluetoothName, config_.recoverDeviceName, config_.lastPhone,
+                   config_.recoverEarlyLink)) {
         bt_.end();
         listener_.close();
         return false;
