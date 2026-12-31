@@ -61,8 +61,10 @@ void WirelessBootstrap::handOffToCarplay()
 
 void WirelessBootstrap::end()
 {
-    listener_.close();
+    // Join the DHCP worker and close its socket before the last TCP
+    // transport releases SceNet.
     network_.end();
+    listener_.close();
     listener_.useOwnAccessPoint(false);
     apUp_ = false;
     bt_.end();
