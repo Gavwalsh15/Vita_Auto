@@ -138,10 +138,11 @@ void logBytes(const char* prefix, const uint8_t* data, size_t size)
 
 } // namespace
 
-bool BtBootstrap::begin(const char* name, const char* recoverOriginal, const uint32_t lastPhone[2])
+bool BtBootstrap::begin(const char* name, const char* recoverOriginal, const uint32_t lastPhone[2],
+                        bool recoverEarlyLink)
 {
     end();
-    stack_.setReconnect(lastPhone);
+    stack_.setReconnect(lastPhone, recoverEarlyLink);
     if (!stack_.enable("bt-bootstrap", name, recoverOriginal, BT_OPTIONS)) {
         state_ = State::Failed;
         wireless_status::publish(Progress::Failed, -1);
@@ -163,6 +164,8 @@ void BtBootstrap::resetHandshake()
     nextResendUs_ = 0;
     phoneMessages_ = 0;
     infoSent_ = false;
+    phoneAcknowledged_ = false;
+    canReleaseAudio_ = false;
     handshakeStartUs_ = 0;
     infoSentUs_ = 0;
 }
@@ -171,11 +174,23 @@ void BtBootstrap::handOff()
 {
     // Unclaimed, the plugin's worker sleeps until a stack event instead of
     // polling the stream every few ms during the session.
+    const bool acknowledged = infoSent_ && phoneAcknowledged_ && stack_.claimed();
     stack_.release();
     resetHandshake();
+    canReleaseAudio_ = acknowledged;
     wireless_status::publish(Progress::Off);
     state_ = State::Done;
-    vitaLog("bt-bootstrap: phone on Wi-Fi; keeping Bluetooth up for the session");
+    vitaLog("bt-bootstrap: phone on Wi-Fi, acknowledged=%d", acknowledged ? 1 : 0);
+}
+
+void BtBootstrap::releasePhoneAudio()
+{
+    if (!canReleaseAudio_ || state_ != State::Done) {
+        vitaLog("phone-audio: no acknowledged Bluetooth handoff, keeping link");
+        return;
+    }
+    canReleaseAudio_ = false;
+    stack_.releasePhoneAudio();
 }
 
 void BtBootstrap::detach()
@@ -257,6 +272,7 @@ void BtBootstrap::handleMessage(uint16_t type, const uint8_t* payload, size_t si
     case MSG_WIFI_INFO_REQUEST:
         if (sendInfoResponse(net, password)) {
             infoSent_ = true;
+            phoneAcknowledged_ = false;
             infoSentUs_ = sceKernelGetSystemTimeWide();
             wireless_status::publish(Progress::DetailsSent);
         }
@@ -267,10 +283,12 @@ void BtBootstrap::handleMessage(uint16_t type, const uint8_t* payload, size_t si
         const uint32_t field = type == MSG_WIFI_CONNECT_STATUS
             ? CONNECT_STATUS_FIELD : START_RESPONSE_STATUS_FIELD;
         const bool hasStatus = readInt32Field(payload, size, field, &status);
-        if (hasStatus)
+        if (hasStatus) {
+            phoneAcknowledged_ = infoSent_ && status == 0;
             vitaLog("bt-bootstrap: phone %s status %d (%s)",
                     type == MSG_WIFI_CONNECT_STATUS ? "Wi-Fi connect" : "start response",
                     static_cast<int>(status), phoneStatusName(status));
+        }
         if (hasStatus && status != 0) {
             // The phone tried and gave up: no TCP connection is coming. Show
             // it rather than "waiting"; a new Bluetooth link starts over.

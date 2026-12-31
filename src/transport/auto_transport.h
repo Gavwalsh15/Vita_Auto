@@ -19,6 +19,7 @@ public:
 
     bool open(bool (*cancelled)());
     bool carplayPhone() const { return carplayPhone_; }
+    void releasePhoneAudio();
     int close() override;
     bool send(const uint8_t* data, size_t size) override;
     int receive(

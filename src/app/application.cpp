@@ -35,12 +35,17 @@ int run()
     bool exiting = false;
     bool restartAllowed = true;
     bool retryPending = false;
+    bool automaticRetry = false;
     bool disconnectRequested = false;
     Settings settings = loadSettings();
     bool settingsSaved = true;
     const bool usbAvailable = UsbTransport::pluginAvailable();
     auto activeSettings = [&]() {
         Settings active = settings;
+        // Some phones may end projection when Bluetooth drops. Do not
+        // repeat the disconnect on an automatic retry.
+        if (automaticRetry)
+            active.releasePhoneAudio = false;
         if (!usbAvailable)
             active.connection = ConnectionMode::Wireless;
         return active;
@@ -89,6 +94,7 @@ int run()
         restartAllowed = recovery != Recovery::RestartRequired;
         retryPending = recovery == Recovery::AutomaticRetry &&
                          !disconnectRequested && !exiting;
+        automaticRetry = retryPending && !modeSwitchPending;
         const bool switchRestart = modeSwitchPending && restartAllowed && !exiting;
         modeSwitchPending = false;
         if (switchRestart) {
@@ -229,10 +235,12 @@ int run()
                         disconnectRequested = false;
                         retryPending = true;
                         retryAtUs = 0;
+                        automaticRetry = false;
                     }
                     nextScreenUs = 0;
                 } else if (!running && restartAllowed && (pressed & SCE_CTRL_CROSS)) {
                     disconnectRequested = false;
+                    automaticRetry = false;
                     retryPending = true;
                     retryAtUs = 0;
                     nextScreenUs = 0;

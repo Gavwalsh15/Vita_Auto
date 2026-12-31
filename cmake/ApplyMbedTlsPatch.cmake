@@ -8,8 +8,12 @@ set(_mbedtls_patch
 get_filename_component(_mbedtls_parent "${VITA_AUTO_MBEDTLS_DIR}" DIRECTORY)
 get_filename_component(_mbedtls_name "${VITA_AUTO_MBEDTLS_DIR}" NAME)
 # Run outside the submodule so copied sources with a stale .git pointer work too.
+# Git tests the ceiling when ascending to a parent. Using the working
+# directory itself here lets Git discover the Vita Auto checkout and report
+# a skipped reverse check as success on an unpatched x509.c.
+get_filename_component(_mbedtls_ceiling "${_mbedtls_parent}" DIRECTORY)
 set(_mbedtls_git "${CMAKE_COMMAND}" -E env
-    "GIT_CEILING_DIRECTORIES=${_mbedtls_parent}" "${GIT_EXECUTABLE}")
+    "GIT_CEILING_DIRECTORIES=${_mbedtls_ceiling}" "${GIT_EXECUTABLE}")
 
 execute_process(
     COMMAND ${_mbedtls_git} apply "--directory=${_mbedtls_name}"

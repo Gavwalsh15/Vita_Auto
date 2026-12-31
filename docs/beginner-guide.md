@@ -1,7 +1,7 @@
-# Beginner's guide: Android Auto on a PS Vita
+# Beginner's guide: Android Auto and CarPlay on a PS Vita
 
-Every step, from a hacked Vita to Android Auto on its screen. Do the parts in order and
-do not skip the "You should see" checks: they tell you which step went wrong.
+Every step, from a hacked Vita to Android Auto or CarPlay on its screen. Do the parts in
+order and do not skip the "You should see" checks: they tell you which step went wrong.
 
 Set everything up at home or parked, never while driving.
 
@@ -11,24 +11,26 @@ Set everything up at home or parked, never while driving.
   for the firmware. If the Settings app has a **HENkaku Settings** entry, the Vita is
   hacked. If not, follow [vita.hacks.guide](https://vita.hacks.guide) first and come back.
 - **VitaShell**, the file manager on the Vita. That same guide installs it.
-- **An Android phone with Android Auto.** It is built into Android 10 and newer.
+- **A phone.** Either an Android phone with Android Auto, which is built into Android 10 and
+  newer, or an iPhone. An iPhone needs extra files this project cannot give you, so read
+  [method D](#method-d-iphone) before you start.
 - **A computer** and the USB cable that connects the Vita to it.
-
-An iPhone uses CarPlay instead, which needs extra files this project cannot give you: see
-[carplay.md](carplay.md).
 
 ## Choose how to connect
 
-| | A. Phone hotspot | B. Bluetooth | C. USB cable |
-| --- | --- | --- | --- |
-| Extra hardware | None | None | A powered cable (see part C) |
-| Needs the plugin (step 4) | No | Yes | Yes |
-| Each time you use it | Start two things on the phone | Open the app | Plug in, open the app |
-| Phones | Any with Android Auto | Any with wireless Android Auto | Google, Samsung, Motorola, OnePlus, Xiaomi |
-| Status | Works in testing | Works in testing; experimental | Works |
+| Method | Phone | How it connects | Each time you use it | Status |
+| --- | --- | --- | --- | --- |
+| [A](#method-a-phone-hotspot) | Android | Wireless, over the phone's hotspot | Start two things on the phone | Works in testing |
+| [B](#method-b-wireless-without-a-hotspot) | Android | Wireless, **no hotspot needed** | Open the app | Works in testing; experimental |
+| [C](#method-c-usb-cable) | Android | USB, with a powered cable | Plug in, open the app | Works |
+| [D](#method-d-iphone) | iPhone | Wireless, **no hotspot needed** | Open the app | Works in testing; needs your own files |
 
-**Start with A.** It has the fewest things that can go wrong, and the Vita can stay on its
-normal charger. Once it works, try B or C if you want to.
+- **Android:** start with A. It needs no plugin and has the fewest things that can go wrong.
+  Go straight to B if you do not want to use your phone's hotspot. C works with Google,
+  Samsung, Motorola, OnePlus and Xiaomi phones.
+- **iPhone:** D is the only one that works.
+
+B, C and D need the plugin (step 4).
 
 ## Step 1: Download
 
@@ -67,7 +69,7 @@ it.
 
 Only doing method A? Skip to [method A](#method-a-phone-hotspot).
 
-## Step 4: Install the plugin (methods B and C)
+## Step 4: Install the plugin (methods B, C and D)
 
 The plugin has to be in the right folder **and** on a list the Vita reads when it starts.
 
@@ -143,9 +145,10 @@ missing, the plugin did not load: check the spelling of the line, that it is und
 
 **You should see** WAITING FOR PHONE, then CONNECTING, then Android Auto.
 
-## Method B: Bluetooth
+## Method B: Wireless without a hotspot
 
-Experimental. The phone finds the Vita by itself, like it would a car.
+Experimental. Your phone's hotspot stays **off** and you do not need the developer menu. The
+phone finds the Vita over Bluetooth, like it would a car, then moves to Wi-Fi by itself.
 
 **Once: pair them**
 
@@ -154,19 +157,29 @@ Experimental. The phone finds the Vita by itself, like it would a car.
 3. Accept the code on both.
 4. If the phone's Android Auto settings have a **Wireless Android Auto** switch, turn it on.
 
-**Every time, in the car**
+Now choose where you are using it.
 
-1. Vita: turn Wi-Fi **on**, but do **not** join a network. The app makes its own network
-   and gives the phone the password.
-2. Open **Vita Auto** and unlock the phone. Give it a minute.
-3. If nothing happens, tap **Vita Auto** in the phone's Bluetooth list.
+**In the car: the Vita makes its own Wi-Fi**
 
-**At home, on your own Wi-Fi:** the Vita uses the network it is already on, so it needs your
-password. In VitaShell open `ux0:` > `data` > `vita_auto` > `vita_auto_settings.txt` and put
-your Wi-Fi password after `wifi_password=`. That file appears after the app has been opened
-once.
+1. Phone: turn the hotspot **off**, or the Vita may join it.
+2. Vita: in **Settings** > **Network** > **Wi-Fi Settings**, turn Wi-Fi **on** but do **not**
+   join a network.
+3. Open **Vita Auto** and unlock the phone. Give it a minute. The phone gets the network name
+   and password over Bluetooth, so there is nothing to type.
+4. If nothing happens, tap **Vita Auto** in the phone's Bluetooth list.
 
-Always leave with **START + SELECT**, wait for DISCONNECTED, then press **Circle**.
+**At home: both use your router**
+
+1. Vita: join your home Wi-Fi in **Settings**. It must be a 2.4 GHz network.
+2. Open **Vita Auto** once, then close it. This creates its settings file.
+3. In VitaShell, open `ux0:` > `data` > `vita_auto` > `vita_auto_settings.txt`. Put your Wi-Fi
+   password straight after `wifi_password=`, press **Circle**, then **Cross** to save. The
+   Vita cannot read the password back, so the app has to be told.
+4. Open **Vita Auto** and unlock the phone.
+
+**You should see** messages starting with BLUETOOTH, then CONNECTING, then Android Auto.
+
+**When you finish,** press **START + SELECT**, wait for DISCONNECTED, then press **Circle**.
 Starting another app while the Vita's own network is up can crash the Vita.
 
 More detail: [wireless.md](wireless.md).
@@ -202,9 +215,52 @@ those, but the Vita's battery keeps draining. See
 
 Before you unplug or press HOME, press **START + SELECT** and wait for DISCONNECTED.
 
+## Method D: iPhone
+
+CarPlay works over wireless only. It does not use a cable or the iPhone's hotspot.
+
+**Check these first.** Without both, CarPlay will not start, and this project cannot supply
+them or help you get them:
+
+- **Two identity files,** `identity.pk8` and `certificate.p7b`. The iPhone uses them to check
+  that it is talking to a CarPlay accessory.
+- **A Bluetooth patch that lets the Vita pair with an iPhone.** A normal Vita refuses.
+
+**Once: copy your identity files**
+
+1. Connect the Vita to the computer with VitaShell, as in step 2.
+2. Open the drive's `data` folder, then `vita_auto`. If there is no `vita_auto` folder, open
+   the app once first.
+3. Make a folder called `carplay` in it and copy both files in.
+
+**You should see** both files in VitaShell under `ux0:` > `data` > `vita_auto` > `carplay`.
+Keep them private and never attach them to a bug report.
+
+**Once: pair the iPhone**
+
+1. iPhone: open **Settings** > **Bluetooth** and leave that screen open.
+2. Vita: open **Settings** > **Devices** > **Bluetooth Devices** and choose the iPhone.
+3. Accept the code on both.
+
+**Every time**
+
+1. iPhone: turn **Personal Hotspot** off. Leave Bluetooth and Wi-Fi on.
+2. Vita: in the car, turn Wi-Fi on but do not join a network. At home, join your router and
+   set `wifi_password=`. Both work as in [method B](#method-b-wireless-without-a-hotspot).
+3. Open **Vita Auto**. **MODE** must be **AUTO** or **WI-FI**, not **USB**.
+4. Unlock the iPhone and accept anything it asks. If nothing happens after a minute, tap
+   **Vita Auto** in its Bluetooth list.
+
+**You should see** CARPLAY: WAITING FOR YOUR IPHONE, then the CarPlay home screen.
+
+**When you finish,** press **START + SELECT** and wait for DISCONNECTED, as in method B.
+
+Picture, touch and sound work in testing. The microphone has not been tried on a Vita yet, so
+do not count on Siri or calls. More detail: [carplay.md](carplay.md).
+
 ## Keep the Vita charged
 
-- **Methods A and B:** use the Vita's normal charger. The port is free.
+- **Methods A, B and D:** use the Vita's normal charger. The port is free.
 - **Method C:** the cable must bring 5 V to the Vita as well as to the phone.
 
 Vita Auto does not control charging. Test the cable without the app or the phone:
@@ -222,13 +278,14 @@ is the problem. Use a different cable, or method A or B.
 
 Sound comes out of the Vita. For the car's speakers, run a 3.5 mm cable from the Vita's
 headphone socket to the car's AUX socket. If the phone is already connected to the car,
-press **Triangle** on the waiting screen to set **MUSIC + NAV** to **PHONE**.
+press **Triangle** on the waiting screen to set **MUSIC + NAV** to **PHONE**. On an iPhone
+that moves all sound to the phone, not only music and directions.
 
-| Button | In Android Auto |
+| Button | What it does |
 | --- | --- |
 | Touch screen | Tap and swipe as usual |
 | Cross / Circle | Select / back |
-| Square | Voice assistant |
+| Square | Voice assistant (Android Auto only) |
 | Triangle | Play or pause |
 | L / R | Previous / next track |
 | D-pad, sticks | Move around the screen |
@@ -245,8 +302,12 @@ press **Triangle** on the waiting screen to set **MUSIC + NAV** to **PHONE**.
 | The Vita cannot find the hotspot | Set the hotspot to 2.4 GHz and WPA2. |
 | Stuck on WAITING FOR PHONE, method C | Unlock the phone, check the charger is on, and try a cable you know carries data. |
 | UNPLUG AND REPLUG YOUR PHONE | Do exactly that, then press **Cross**. |
+| JOIN WI-FI ON THE VITA, method B | Turn on Wi-Fi on the Vita, then close and open the app. |
 | PHONE CANNOT FIND THE WI-FI, method B | The Vita is on the phone's own hotspot. Disconnect the Vita from it and try again. |
 | THE VITA'S WI-FI HOTSPOT WOULD NOT START | Restart the Vita. |
+| The Vita will not pair with the iPhone | It needs the Bluetooth patch from [method D](#method-d-iphone). |
+| CarPlay never appears | Check both identity files are in the `carplay` folder with those exact names. |
+| COULD NOT START CARPLAY | Check the Vita's Wi-Fi is on, then press **Cross**. |
 | RESTART REQUIRED | Restart the Vita. |
 
 ## Updating
@@ -260,7 +321,7 @@ plugin must come from the same release.
 [Open an issue](https://github.com/Gavwalsh15/Vita_Auto/issues/new/choose) with:
 
 - your Vita model (1000 or 2000) and firmware
-- your phone and its Android version
-- which method (A, B or C) and which step you got stuck on
+- your phone and its Android or iOS version
+- which method (A, B, C or D) and which step you got stuck on
 - the exact words or error number on the screen
 - the log file, `ux0:data/vita_auto/vita_auto.log`

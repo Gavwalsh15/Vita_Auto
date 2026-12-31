@@ -137,6 +137,13 @@ bool AutoTransport::open(bool (*cancelled)())
     }
 }
 
+void AutoTransport::releasePhoneAudio()
+{
+    // Only the inbound Android Auto connection can take over from Bluetooth.
+    if (active_ == &wireless_.transport() && active_->connected())
+        wireless_.releasePhoneAudio();
+}
+
 int AutoTransport::close()
 {
     active_ = nullptr;
