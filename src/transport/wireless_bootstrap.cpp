@@ -47,6 +47,12 @@ void WirelessBootstrap::handOff()
     bt_.handOff();
 }
 
+void WirelessBootstrap::releasePhoneAudio()
+{
+    if (apUp_ && config_.wifiApPassword[0] != '\0')
+        bt_.releasePhoneAudio();
+}
+
 void WirelessBootstrap::handOffToCarplay()
 {
     bt_.detach();

@@ -13,6 +13,7 @@ public:
     void detach();
     void setReconnect(const uint32_t phone[2], bool recoverEarlyLink = false);
     void rememberPeer();
+    void releasePhoneAudio();
     bool enabled() const { return enabled_; }
 
     enum class Status { Starting, Ready, Failed };

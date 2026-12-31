@@ -30,6 +30,7 @@ public:
                bool recoverEarlyLink);
     State poll(const WifiNetInfo& net, uint16_t port, const char* password);
     void handOff();
+    void releasePhoneAudio();
     void detach();
 
     void end();
@@ -62,6 +63,8 @@ private:
     State state_ = State::Idle;
     BtStack stack_;
     bool infoSent_ = false;
+    bool phoneAcknowledged_ = false;
+    bool canReleaseAudio_ = false;
     uint64_t nextResendUs_ = 0;
     uint32_t phoneMessages_ = 0;
     int lastLinkState_ = -1;

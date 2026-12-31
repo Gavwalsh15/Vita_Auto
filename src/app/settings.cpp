@@ -32,6 +32,9 @@ const Entry ENTRIES[] = {
     {"audio", "vita or phone (music and navigation, Android Auto and CarPlay)",
      [](Settings& s, const char* v) { s.audioOnVita = std::strcmp(v, "phone") != 0; },
      [](const Settings& s, char* o, size_t n) { copyText(o, n, s.audioOnVita ? "vita" : "phone"); }},
+    {"bt_release_audio", "on or off (disconnect Bluetooth after Android Auto video on the Vita hotspot with phone audio)",
+     [](Settings& s, const char* v) { s.releasePhoneAudio = std::strcmp(v, "on") == 0; },
+     [](const Settings& s, char* o, size_t n) { copyText(o, n, onOff(s.releasePhoneAudio)); }},
     {"connection", "auto, usb or wifi",
      [](Settings& s, const char* v) {
          s.connection = std::strcmp(v, "usb") == 0 ? ConnectionMode::Usb

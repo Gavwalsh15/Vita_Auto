@@ -108,6 +108,31 @@ void BtStack::rememberPeer()
         wireless_status::publishPhone(peer_[0], peer_[1]);
 }
 
+// The phone can select the Vita as its Bluetooth speaker even in Phone
+// mode. Disconnect only the saved peer that completed the bootstrap.
+void BtStack::releasePhoneAudio()
+{
+    const auto a = reconnect_[0], b = reconnect_[1];
+    VitaAutoBtInfo fresh{};
+    if (!enabled_ || claimed_ || !(a | b) || peer_[0] != a || peer_[1] != b ||
+        !readInfo(fresh) || fresh.state != VITA_AUTO_BT_LINKED || fresh.claimed ||
+        !fresh.peerValid || fresh.peerMac0 != a || fresh.peerMac1 != b ||
+        (fresh.iap2Milestones & VITA_AUTO_IAP2_SERVICE) != 0) {
+        vitaLog("phone-audio: no matching saved Android peer, keeping Bluetooth");
+        return;
+    }
+    const int state = vitaAutoBtConnectState(a, b);
+    if (!phoneConnected(state)) {
+        vitaLog("phone-audio: skip Bluetooth release, state=%d", state);
+        return;
+    }
+    // This drops the complete link, so do it only after a verified handoff.
+    // Leave the plugin, Wi-Fi listener, AP and session lifecycle alone.
+    const int result = vitaAutoBtDisconnect(a, b);
+    vitaLog("phone-audio: saved phone Bluetooth release requested, state=%d result=0x%08x",
+            state, static_cast<unsigned>(result));
+}
+
 void BtStack::reconnect()
 {
     if ((reconnect_[0] | reconnect_[1]) == 0 || reconnectTries_ >= RECONNECT_TRIES)
