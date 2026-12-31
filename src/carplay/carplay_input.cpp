@@ -3,8 +3,6 @@
 #include "inputs/vita_input.h"
 #include "video/input_mark.h"
 
-#include <cstring>
-
 namespace carplay {
 namespace {
 
@@ -37,18 +35,17 @@ bool Session::Impl::sendHid(const char* uid, const uint8_t* report, size_t size)
 
 bool Session::Impl::sendTouch(const inputs::TouchEvent& touch)
 {
-    // The screen declares two contacts. The event lists every finger the phone
-    // knows about, and for a lift the finger that is leaving is still in it.
+    // The screen declares two contacts, numbered by the finger's own id. The event lists
+    // every finger the phone knows about, and for a lift the one leaving is still in it.
     bool down[TOUCH_CONTACTS] = {};
-    for (uint32_t i = 0; i < TOUCH_CONTACTS && i < touch.count; ++i) {
-        down[i] = true;
-        touchX[i] = touch.pointers[i].x;
-        touchY[i] = touch.pointers[i].y;
-    }
-    if (touch.action == inputs::TouchAction::Up) {
-        std::memset(down, 0, sizeof(down));
-    } else if (touch.action == inputs::TouchAction::PointerUp && touch.actionIndex < TOUCH_CONTACTS) {
-        down[touch.actionIndex] = false;
+    for (uint32_t i = 0; i < touch.count; ++i) {
+        const inputs::TouchPointer& pointer = touch.pointers[i];
+        if (pointer.id >= TOUCH_CONTACTS)
+            continue;
+        down[pointer.id] = touch.action != inputs::TouchAction::Up &&
+            !(touch.action == inputs::TouchAction::PointerUp && i == touch.actionIndex);
+        touchX[pointer.id] = pointer.x;
+        touchY[pointer.id] = pointer.y;
     }
     uint8_t report[TOUCH_CONTACTS * 6];
     for (uint32_t i = 0; i < TOUCH_CONTACTS; ++i) {

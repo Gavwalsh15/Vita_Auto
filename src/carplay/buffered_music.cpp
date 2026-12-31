@@ -173,6 +173,8 @@ void BufferedMusic::flush(bool hasUntil, uint32_t untilTimestamp)
         flushed_ += static_cast<uint32_t>(queue_.size());
         queue_.clear();
         bytes_ = 0;
+        hasFlushUntil_ = false;
+        hasAnchor_ = false;
     }
     vitaLog("carplay: buffered music flushed before %u", static_cast<unsigned>(hasUntil ? untilTimestamp : 0));
 }

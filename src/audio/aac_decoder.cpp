@@ -13,6 +13,49 @@ namespace {
 constexpr size_t ADTS_HEADER = 7;
 constexpr size_t ES_CAPACITY = 0x800;                           // one access unit plus its header
 constexpr size_t PCM_CAPACITY = SCE_AUDIODEC_AAC_MAX_SAMPLES * 2 * sizeof(int16_t);
+constexpr SceUInt32 MAX_DECODERS = 2;                           // live and buffered music
+
+uint32_t g_libraryUsers = 0;
+bool g_moduleLoaded = false;
+
+void unloadModule()
+{
+    if (g_moduleLoaded)
+        sceSysmoduleUnloadModule(SCE_SYSMODULE_AUDIOCODEC);
+    g_moduleLoaded = false;
+}
+
+int acquireLibrary()
+{
+    if (g_libraryUsers == 0) {
+        int result = sceSysmoduleLoadModule(SCE_SYSMODULE_AUDIOCODEC);
+        g_moduleLoaded = result >= 0 || result == SCE_SYSMODULE_LOADED;
+        // The decoder may already be resident; the library init below decides.
+        if (!g_moduleLoaded)
+            vitaLog("aac: AudioCodec module load returned 0x%08x", static_cast<unsigned>(result));
+
+        SceAudiodecInitParam init;
+        std::memset(&init, 0, sizeof(init));
+        init.size = sizeof(SceAudiodecInitStreamParam);
+        init.aac.totalStreams = MAX_DECODERS;
+        result = sceAudiodecInitLibrary(SCE_AUDIODEC_TYPE_AAC, &init);
+        if (result < 0 && result != static_cast<int>(SCE_AUDIODEC_ERROR_ALREADY_INITIALIZED)) {
+            vitaLog("aac: sceAudiodecInitLibrary failed 0x%08x", static_cast<unsigned>(result));
+            unloadModule();
+            return result;
+        }
+    }
+    ++g_libraryUsers;
+    return 0;
+}
+
+void releaseLibrary()
+{
+    if (--g_libraryUsers > 0)
+        return;
+    sceAudiodecTermLibrary(SCE_AUDIODEC_TYPE_AAC);
+    unloadModule();
+}
 
 uint8_t* alignUp(std::vector<uint8_t>& storage, size_t size)
 {
@@ -85,23 +128,9 @@ bool AacDecoder::open(uint32_t sampleRate, uint8_t channels)
     es_ = alignUp(esStorage_, ES_CAPACITY);
     pcm_ = alignUp(pcmStorage_, PCM_CAPACITY);
 
-    int result = sceSysmoduleLoadModule(SCE_SYSMODULE_AUDIOCODEC);
-    if (result < 0 && result != SCE_SYSMODULE_LOADED) {
-        // The decoder may already be resident; the library init below decides.
-        vitaLog("aac: AudioCodec module load returned 0x%08x", static_cast<unsigned>(result));
-    } else {
-        moduleLoaded_ = true;
-    }
-
-    SceAudiodecInitParam init;
-    std::memset(&init, 0, sizeof(init));
-    init.size = sizeof(SceAudiodecInitStreamParam);
-    init.aac.totalStreams = 1;
-    result = sceAudiodecInitLibrary(SCE_AUDIODEC_TYPE_AAC, &init);
-    if (result < 0 && result != static_cast<int>(SCE_AUDIODEC_ERROR_ALREADY_INITIALIZED)) {
+    const int result = acquireLibrary();
+    if (result < 0) {
         lastError_ = result;
-        vitaLog("aac: sceAudiodecInitLibrary failed 0x%08x", static_cast<unsigned>(result));
-        close();
         return false;
     }
     libraryUp_ = true;
@@ -124,12 +153,8 @@ void AacDecoder::close()
         open_ = false;
     }
     if (libraryUp_) {
-        sceAudiodecTermLibrary(SCE_AUDIODEC_TYPE_AAC);
+        releaseLibrary();
         libraryUp_ = false;
-    }
-    if (moduleLoaded_) {
-        sceSysmoduleUnloadModule(SCE_SYSMODULE_AUDIOCODEC);
-        moduleLoaded_ = false;
     }
 }
 

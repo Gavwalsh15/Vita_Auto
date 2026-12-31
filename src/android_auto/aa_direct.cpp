@@ -33,6 +33,7 @@ constexpr uint16_t PING_REQUEST = 0x000b;
 constexpr uint16_t PING_RESPONSE = 0x000c;
 constexpr uint16_t NAV_FOCUS_REQUEST = 0x000d;
 constexpr uint16_t NAV_FOCUS_RESPONSE = 0x000e;
+constexpr uint16_t SHUTDOWN_REQUEST = 0x000f;
 constexpr uint16_t SHUTDOWN_RESPONSE = 0x0010;
 constexpr uint16_t AUDIO_FOCUS_REQUEST = 0x0012;
 constexpr uint16_t AUDIO_FOCUS_RESPONSE = 0x0013;
@@ -757,6 +758,11 @@ bool DirectSession::processControlMessage(
 ) {
     if (messageId == SHUTDOWN_RESPONSE) {
         return true;
+    }
+
+    if (messageId == SHUTDOWN_REQUEST) {
+        vitaLog("direct-usb: the phone is ending the session");
+        return sendEncrypted(CONTROL_CHANNEL, ENCRYPTED_SIGNAL_FLAGS, SHUTDOWN_RESPONSE, {});
     }
 
     if (messageId == SERVICE_DISCOVERY_REQUEST) {

@@ -1,116 +1,127 @@
-# Setup and Install
+# Setup
 
-For wireless see [wireless.md](wireless.md), for CarPlay [carplay.md](carplay.md),
-for the code [architecture.md](architecture.md).
+## Purpose and scope
+
+Hardware, install, controls, settings and troubleshooting. For the same thing one step at a
+time, see the [beginner's guide](beginner-guide.md). Wireless Android Auto and CarPlay have
+their own pages: [wireless.md](wireless.md), [carplay.md](carplay.md).
 
 ## What you need
 
-- A hacked Vita with taiHEN, and either an Android phone with Android Auto or, for
-  CarPlay, an iPhone.
-- A USB data cable and an OTG/power arrangement that makes the phone see a stable
-  5 V host. The Vita has no powered USB-A host port, so use a powered OTG adapter
-  or Y-cable. The supply feeds the phone and the Vita together, so use a 2 A or
-  stronger one. The Vita does not normally charge in host mode; the plugin asks it
-  to, and the log line `direct-usb: power ...` shows whether it is charging.
+- A hacked Vita with taiHEN.
+- An Android phone with Android Auto, or an iPhone.
+- For a wired phone, a powered adapter. The Vita cannot power a phone, so a charger (2 A or
+  more) has to feed 5 V into the connection.
 
 ```mermaid
 flowchart LR
-    Vita[Vita\nVita Auto + USB plugin] <-->|USB data| Adapter[Powered OTG adapter or Y-cable]
+    Vita[Vita] <-->|USB data| Adapter[Powered adapter]
     Adapter <-->|USB data| Phone[Android phone]
-    Power[External 5 V USB power] -->|5 V| Adapter
+    Power[USB charger] -->|5 V| Adapter
+    Adapter -->|5 V| Phone
+    Adapter -->|5 V, only if wired| Vita
 ```
+
+**To charge the Vita too, the adapter must feed 5 V to the Vita's plug as well as the
+phone's.** Many OTG Y-cables power only the phone's side, and then no software can charge the
+Vita. An adapter that powers both is two USB-A sockets with their data lines joined and the
+charger on both ([wiring](https://github.com/isage/vita-usb-ether#hardware)). The Vita's own
+cable goes in one and the phone's in the other.
 
 ## Install
 
-The release zip holds three files; do not rename them.
-
-| File | Install manually? | Purpose |
+| File | Copy it yourself? | Purpose |
 | --- | --- | --- |
-| `vita_auto.vpk` | Yes | The app (also bundles the bridge as `app0:vita_auto_usb_client.suprx`) |
-| `vita_auto_usb.skprx` | Yes | Kernel plugin loaded by taiHEN |
-| `vita_auto_usb_client.suprx` | No | User-mode bridge, loaded from inside the VPK |
+| `vita_auto.vpk` | Yes | The app |
+| `vita_auto_usb.skprx` | Yes | Kernel plugin, loaded by taiHEN |
+| `vita_auto_usb_client.suprx` | No | Bridge between them; the app contains it |
 
-1. Install `vita_auto.vpk`. It is an unsafe app: turn on **Enable Unsafe Homebrew**
-   in Settings > HENkaku Settings first.
-2. Copy `vita_auto_usb.skprx` to `ur0:tai/` and add it under `*KERNEL` in
-   `ur0:tai/config.txt`:
+1. Turn on **Enable Unsafe Homebrew** in Settings > HENkaku Settings, then install
+   `vita_auto.vpk`.
+2. Copy `vita_auto_usb.skprx` to `ur0:tai/` and add it to `ur0:tai/config.txt`. If
+   `ux0:tai/config.txt` exists, the Vita uses that file instead.
 
    ```text
    *KERNEL
    ur0:tai/vita_auto_usb.skprx
    ```
 
-3. Reboot, open Vita Auto, connect the phone through the powered OTG setup, unlock
-   it and accept any Android Auto prompts.
+3. Reboot, open Vita Auto, connect the phone, unlock it and accept its prompts.
+
+Without the plugin only the [Headunit Server](wireless.md#headunit-server) works. When you
+update, replace the app and the plugin together and reboot.
 
 ## Controls
 
-The connection screen shows the state (Waiting for phone, Connecting, ...) and two
-settings as rows of choices with the active one in brackets: **Mode** (Auto, USB,
-Wi-Fi, CarPlay) and **Music + Nav** (Vita, Phone; Android Auto only). The button for
-changing each is shown beside it.
+On the connection screen:
 
-- **Cross** retries; on **Disconnected** it reconnects.
-- **Circle** exits from a connection/error screen or **Disconnected**.
-- **Start + Select** disconnects, including while streaming or waiting.
-- **Square** cycles the connection: Auto (USB, Wi-Fi or Bluetooth, first to appear),
-  USB only, Wi-Fi only (Headunit Server and Bluetooth).
-- **Triangle** toggles **Music + Nav: Vita / Phone** on any connection screen. While
-  waiting or connecting it reconnects with the new choice; on a retry screen it pauses
-  automatic retries (press **Cross** to connect). The phone only reads it when it
-  connects, so on the streaming screen disconnect first (Triangle is play/pause there).
-  **Phone** leaves music and navigation to Android's own routing; system sounds and
-  the microphone stay on the Vita.
+| Button | Action |
+| --- | --- |
+| Cross | Retry or reconnect |
+| Circle | Exit |
+| Square | Change **Mode**: Auto (whichever connects first), USB or Wi-Fi |
+| Triangle | Change **Music + Nav**: Vita or Phone |
+| Start + Select | Disconnect; also works during a session |
 
-In a session (the same for Android Auto and CarPlay):
+**Music + Nav** set to Phone leaves music and navigation to the phone. With Android Auto,
+system sounds and the microphone stay on the Vita; with CarPlay all sound stays on the phone.
+The phone reads this only when it connects, so disconnect first to change it.
 
-- **Cross** selects, **Circle** goes back, **Square** is the voice assistant (Android
-  Auto), **Triangle** play/pause, **L** / **R** previous/next track.
-- **D-pad left/right** and the **left stick** turn the rotary knob one item at a
-  time (held: repeats). **D-pad up/down** and the **right stick** move the focus.
-- Each stick and the D-pad give one direction at a time: a diagonal is the axis
-  pushed further, a second D-pad direction is ignored while the first is held, and
-  the bounce of a released stick does not count as a step the other way. Whatever is
-  held when the session starts is ignored until it is let go.
+In a session:
 
-HOME is blocked while the app owns USB, including between retries: press
-**Start + Select** and wait for **Disconnected** first. If cleanup fails the app
-shows **Restart required** and keeps HOME locked.
+| Button | Action |
+| --- | --- |
+| Touch screen | Touch |
+| Cross / Circle | Select / back |
+| Square | Voice assistant (Android Auto only) |
+| Triangle | Play or pause |
+| L / R | Previous / next track |
+| D-pad left/right, left stick | Turn the rotary knob; hold to repeat |
+| D-pad up/down, right stick | Move the focus |
+
+Sticks and D-pad give one direction at a time. Anything held down when the session starts is
+ignored until you let go.
+
+HOME is blocked while the app uses USB, including between retries. Press **Start + Select**
+and wait for **Disconnected** first.
 
 ## Settings
 
-`ux0:data/vita_auto/vita_auto_settings.txt` holds every option, written by the app
-with a description of each at the top (lines without `=` are comments):
+The app writes every option, with a description, to
+`ux0:data/vita_auto/vita_auto_settings.txt`. Edit it while the app is closed.
 
-```
-audio=vita              vita | phone
-connection=auto         auto | usb | wifi
-host=                   Headunit Server address (wireless.md)
-bluetooth_name=Vita Auto  also the name of the network the Vita hosts
-wifi_password=          network the phone is told to join (wireless.md)
-wifi_ap_password=vitaauto  network the Vita hosts when it is on none (wireless.md)
-carplay_buffered=off    on = Apple Music sends music ahead over TCP, so short Wi-Fi gaps
-                        are not heard
-night_mode=auto         auto | day | night: dark maps and screens, CarPlay and Android Auto
-night_hours=19-7        when auto counts as night, on the Vita's clock
-duck_volume=25          music volume in percent while a navigation prompt plays (100: off)
-last_phone=             managed by the app: the phone Bluetooth calls at launch (empty: none)
-original_device_name=   managed by the app; leave it alone
-```
+| Option | Default | Values |
+| --- | --- | --- |
+| `audio` | `vita` | `vita` or `phone`: the Music + Nav choice |
+| `connection` | `auto` | `auto`, `usb` or `wifi` |
+| `host` | empty | Phone's address for [Headunit Server](wireless.md#headunit-server) |
+| `bluetooth_name` | `Vita Auto` | Name the phone sees, and of the Vita's own network; empty keeps yours |
+| `wifi_password` | empty | Password of the network the Vita is on |
+| `wifi_ap_password` | `vitaauto` | Password of the Vita's own network, 8 to 63 characters |
+| `carplay_buffered` | `off` | `on`: Apple Music sends music ahead, so short Wi-Fi gaps are not heard |
+| `night_mode` | `auto` | `auto`, `day` or `night`: dark maps and screens |
+| `night_hours` | `19-7` | When `auto` counts as night, on the Vita's clock |
+| `duck_volume` | `25` | Music volume in percent during navigation prompts; `100` turns this off |
+| `last_phone` | | Set by the app: the phone it calls at launch |
+| `original_device_name` | | Set by the app; leave it alone |
 
-## Logs, errors, troubleshooting
+## Logs and troubleshooting
 
-The log is `ux0:data/vita_auto/vita_auto.log`. The error screen shows a numeric code
-and label; include both in bug reports. Use the quiet release normally and the
-diagnostic release when you need extra USB, protocol, audio, video or reconnect logs
-(it also writes the raw Bluetooth event, AirPlay and mDNS dumps; the quiet one keeps
-only outcomes and errors).
+The log is `ux0:data/vita_auto/vita_auto.log`. The release comes in two builds: **quiet** for
+normal use, and **diagnostic** for bug reports, which logs much more. Include the error
+number from the screen in a report.
 
-`bt: the kernel plugin is not the build this app was made with` means the app and
-`vita_auto_usb.skprx` come from different builds: install all three files together
-and reboot the Vita.
+| Problem | Check |
+| --- | --- |
+| Stays on **Waiting for phone** (wired) | The plugin is under `*KERNEL` and the Vita was rebooted; the cable carries data; the charger is on; the phone is unlocked |
+| `the kernel plugin is not the build this app was made with` | The app and plugin are from different releases: install both again and reboot |
+| **Restart required** | Clean-up failed and HOME stays locked: restart the Vita, and check the log if it happens again |
+| The Vita does not charge while wired | See below |
 
-If the app stays on the waiting screen (Android Auto): check `vita_auto_usb.skprx` is under
-`*KERNEL` and the Vita was rebooted, the cable carries data, the adapter supplies
-5 V to the phone side, and the phone is unlocked. After a cleanup/restart error,
-reboot the Vita and check the log if it repeats.
+**Does the adapter charge the Vita?** Restart the Vita and plug in only the charger, the
+adapter and the Vita, without the phone or the app. If the battery symbol does not show
+charging, use another adapter. When wireless, the port is free for the normal charger.
+
+## Current limitations
+
+See the [status table](../README.md#current-limitations).

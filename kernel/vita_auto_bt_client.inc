@@ -193,12 +193,16 @@ static void btcOpen(uint32_t mac0, uint32_t mac1)
     btcResetState();
     if (g_btcLock() != 0) {
         g_btcOpenResult = -1;
+        if (g_btPeerValid)
+            g_btcOpenPending = 1; // lock busy: try again
         return;
     }
     conn = g_btcConnGet(g_btcState, 1, mac0, mac1);
     if (conn == NULL) {
         g_btcUnlock();
         g_btcOpenResult = -2;
+        if (g_btPeerValid && !g_btcOpenPending)
+            btcMark(VITA_AUTO_IAP2_NO_SERVICE);
         return;
     }
     g_btcConn = conn;
@@ -355,6 +359,8 @@ static void btcPipeUp(void)
         return;
     g_btcPipeUp = 1;
     btcMark(VITA_AUTO_IAP2_PIPE);
+    // btcGrantCredits takes what it sends off the consumed count.
+    __sync_fetch_and_add(&g_btcRxConsumed, BTC_INITIAL_CREDITS);
     btcGrantCredits(BTC_INITIAL_CREDITS);
     btcWake();
 }
@@ -455,9 +461,10 @@ static void btcHandleRfcomm(const BtcPdu *pdu, int length)
             btFifoPush(&d[at], data);
             btWakeReader(BT_READ_RX);
             g_btcRxBytes += data;
+            // A frame without data costs the phone no credit.
+            __sync_fetch_and_add(&g_btcRxConsumed, 1);
         }
         ++g_btcRxFrames;
-        __sync_fetch_and_add(&g_btcRxConsumed, 1);
         btcPipeUp();
     }
 }

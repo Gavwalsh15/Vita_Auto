@@ -232,8 +232,6 @@ int vitaAutoUsbWrite(const void *buffer, uint32_t length);
 // Startup results are the latest SDK return codes; VID/PID packs VID in the upper 16 bits.
 int vitaAutoUsbGetAccessoryActivateResult(void);
 int vitaAutoUsbGetHostModeResult(void);
-// USB charging switch-on in host mode: 0x7fffffff not tried, negative failed, else the call's return.
-int vitaAutoUsbGetChargeResult(void);
 int vitaAutoUsbGetDriverRegisterResult(void);
 unsigned int vitaAutoUsbGetLastVidPid(void);
 int vitaAutoUsbGetLastFailureStage(void);

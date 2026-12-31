@@ -265,8 +265,9 @@ static int apDrain(uint16_t want)
 
 static int apPingExpired(void)
 {
-    return ksceKernelGetSystemTimeWide() - g_apLastPingUs >
-           (uint64_t)VITA_AUTO_AP_KEEPALIVE_MS * 1000;
+    // Negative when a ping landed after the clock was read.
+    return (int64_t)(ksceKernelGetSystemTimeWide() - g_apLastPingUs) >
+           (int64_t)VITA_AUTO_AP_KEEPALIVE_MS * 1000;
 }
 
 static int apShouldStop(void)

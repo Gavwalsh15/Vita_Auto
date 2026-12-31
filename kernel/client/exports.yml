@@ -27,7 +27,6 @@ vita_auto_usb_c:
         - vitaAutoUsbReadWaitTimed: 0xA0A01011
         - vitaAutoUsbStop: 0xA0A01012
         - vitaAutoUsbDrainReads: 0xA0A01013
-        - vitaAutoUsbGetChargeResult: 0xA0A01014
         - vitaAutoBtStart: 0xA0A01021
         - vitaAutoBtStop: 0xA0A01022
         - vitaAutoBtReadWaitTimed: 0xA0A01023

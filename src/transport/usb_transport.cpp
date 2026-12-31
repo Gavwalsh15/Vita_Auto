@@ -1,7 +1,6 @@
 #include "transport/usb_transport.h"
 
 #include <psp2/kernel/threadmgr.h>
-#include <psp2/power.h>
 
 #include "vita_auto_usb.h"
 #include "logger/vita_log.h"
@@ -14,15 +13,6 @@ constexpr uint64_t OPEN_TIMEOUT_US = 60000000;
 constexpr uint32_t WRITE_RETRY_INTERVAL_US = 250;
 constexpr uint32_t WRITE_TIMEOUT_US = 250000;
 constexpr uint32_t STOP_RETRY_DELAY_US = 50000;
-
-void logPower(const char* when)
-{
-    vitaLog("direct-usb: power %s: usbCharge=0x%08x external=%d charging=%d",
-            when,
-            static_cast<unsigned>(vitaAutoUsbGetChargeResult()),
-            scePowerIsPowerOnline(),
-            scePowerIsBatteryCharging());
-}
 
 }
 
@@ -62,7 +52,6 @@ bool UsbTransport::beginOpen(bool (*cancelled)())
 
     // Even a failed Start may hold onto resources if its rollback could not finish.
     sessionStarted_ = true;
-    logPower("before host mode");
     const int startResult = vitaAutoUsbStart();
     const int currentHostMode = vitaAutoUsbGetCurrentHostMode();
     vitaLogInfo(
@@ -86,7 +75,6 @@ bool UsbTransport::beginOpen(bool (*cancelled)())
         vitaAutoUsbGetLastFailureResult(),
         vitaAutoUsbGetLastFailureCount()
     );
-    logPower("host start");
     return true;
 }
 
@@ -124,9 +112,23 @@ OpenPoll UsbTransport::pollOpen(bool (*cancelled)())
 
     if (state == VITA_AUTO_USB_AA_VERSION_COMPLETE)
     {
-        logPower("phone connected");
         connected_ = true;
         return OpenPoll::Connected;
+    }
+
+    if (state == VITA_AUTO_USB_IDLE &&
+        vitaAutoUsbGetLastFailureStage() == VITA_AUTO_USB_FAILURE_DETACHED) {
+        // The kernel closes its session when the phone is unplugged.
+        vitaLog("direct-usb: phone unplugged during the handshake; waiting for it again");
+        const int startResult = vitaAutoUsbStart();
+        if (startResult < 0) {
+            fail(app::AppError::UsbHostStartFailed, startResult);
+            return OpenPoll::Failed;
+        }
+        connectionDeadlineUs_ = 0;
+        lastState_ = -1;
+        lastVidPid_ = 0xffffffffu;
+        return OpenPoll::Waiting;
     }
 
     if (state == VITA_AUTO_USB_FAILED) {

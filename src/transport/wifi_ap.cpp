@@ -294,6 +294,9 @@ void WifiAp::dhcpPoll()
 {
     uint8_t* pkt = dhcpPacket_;
     const int length = sceNetRecvfrom(dhcpSocket_, pkt, sizeof(dhcpPacket_), 0, nullptr, nullptr);
+    // EAGAIN is the receive timeout.
+    if (length < 0 && length != static_cast<int>(SCE_NET_ERROR_EAGAIN))
+        sceKernelDelayThread(DHCP_RECEIVE_TIMEOUT_US);
     if (length <= 0)
         return;
     ++udpIn_;

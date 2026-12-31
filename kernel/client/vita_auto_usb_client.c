@@ -70,11 +70,6 @@ int vitaAutoUsbGetHostModeResult(void)
     return ksceVitaAutoUsbGetHostModeResult();
 }
 
-int vitaAutoUsbGetChargeResult(void)
-{
-    return ksceVitaAutoUsbGetChargeResult();
-}
-
 int vitaAutoUsbGetDriverRegisterResult(void)
 {
     return ksceVitaAutoUsbGetDriverRegisterResult();

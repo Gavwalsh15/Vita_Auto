@@ -1,51 +1,98 @@
 # Vita Auto
 
-A head unit for a PlayStation Vita: Android Auto (USB or wireless) and
-wireless Apple CarPlay.
+A head unit for a PlayStation Vita: Android Auto over USB or wireless, and wireless
+Apple CarPlay.
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/H7G22878U4)
 
-Vita Auto is experimental Vita homebrew. A kernel plugin puts the Vita in USB
-host/accessory mode, and a native Android Auto session runs video, audio, microphone
-and input. Android Auto also works wirelessly over Wi-Fi and Bluetooth. Apple CarPlay
-is wireless only and needs an accessory identity you supply.
+## Purpose and scope
+
+Vita Auto is experimental homebrew for people with a hacked Vita who want to use it as a
+car screen. The phone runs Android Auto or CarPlay; the Vita shows the picture, plays the
+sound and sends back touch, buttons and microphone.
+
+It does not hack the Vita, and it does not supply the accessory identity CarPlay needs.
 
 ## Quick start
 
-The Vita needs a powered OTG/Y-cable setup so the phone sees a stable 5 V host (see
-[docs/setup.md](docs/setup.md)).
+New to this? Follow the [beginner's guide](docs/beginner-guide.md), one step at a time.
 
-1. Install `vita_auto.vpk` (turn on Enable Unsafe Homebrew first).
+1. Turn on **Enable Unsafe Homebrew** in HENkaku Settings and install `vita_auto.vpk`.
 2. Copy `vita_auto_usb.skprx` to `ur0:tai/` and add it under `*KERNEL` in
    `ur0:tai/config.txt`.
-3. Reboot, open Vita Auto and connect the phone (for CarPlay, see
-   [docs/carplay.md](docs/carplay.md) first).
+3. Reboot, open Vita Auto and connect the phone.
 
-`vita_auto_usb_client.suprx` is loaded from inside the VPK; it needs no copying.
+A wired phone needs a powered adapter: see [setup](docs/setup.md#what-you-need).
+
+## System overview
+
+```mermaid
+flowchart LR
+    Android[Android phone] -->|USB, or Bluetooth then Wi-Fi| Vita[PS Vita running Vita Auto]
+    iPhone -->|Bluetooth, then Wi-Fi| Vita
+    Vita -->|Picture and sound| Driver([Car owner])
+    Driver -->|Touch and buttons| Vita
+```
+
+| File | What it is |
+| --- | --- |
+| `vita_auto.vpk` | The app |
+| `vita_auto_usb.skprx` | Kernel plugin: USB host mode, Bluetooth and the Vita's own Wi-Fi network |
+| `vita_auto_usb_client.suprx` | Bridge between the two; the app already contains it |
 
 ## Documentation
 
-- [Setup](docs/setup.md): hardware, install, Android Auto or CarPlay, controls, settings, logs, troubleshooting.
-- [Wireless Android Auto](docs/wireless.md): Headunit Server, Bluetooth bootstrap, the Vita's own access point.
-- [Apple CarPlay](docs/carplay.md): pipeline, what you must supply, status.
-- [Architecture](docs/architecture.md): source layout, what the two protocols share, tasks, data flow, shutdown rules, CI.
+| Page | For |
+| --- | --- |
+| [Beginner's guide](docs/beginner-guide.md) | Android Auto from start to finish, step by step |
+| [Setup](docs/setup.md) | Hardware, install, controls, settings, logs, troubleshooting |
+| [Wireless Android Auto](docs/wireless.md) | Headunit Server, Bluetooth, the Vita's own network |
+| [Apple CarPlay](docs/carplay.md) | What you must supply, how it works, how to test it |
+| [Architecture](docs/architecture.md) | How the code fits together, for contributors |
 
-## Roadmap
+## Build, run and verify
 
-Stablity Updates
-[Open a feature request](https://github.com/Gavwalsh15/Vita_Auto/issues/new/choose)
-or add your use case to an existing one.
-
-## Build
+You need [VitaSDK](https://vitasdk.org) with `VITASDK` set, CMake and Git.
 
 ```bash
 git clone --recurse-submodules https://github.com/Gavwalsh15/Vita_Auto.git
-git submodule update --init --recursive   # for an existing checkout
+cd Vita_Auto
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake
+cmake --build build --parallel
 ```
 
-`VITASDK` must be set before configuring CMake, and Git must be installed (CMake
-applies `patches/mbedtls-x509-legacy-timezone.patch` to Mbed TLS). Installable
-files are written to `dist/`.
+In an existing checkout, run `git submodule update --init --recursive` first. The three
+files are written to `dist/`. Install them together and reboot the Vita.
+
+For the diagnostic build, add `-DVITA_AUTO_VERBOSE_LOGGING=ON -DVITA_AUTO_PERFORMANCE=ON`.
+There is no automated test suite: check changes on a Vita and read the
+[log](docs/setup.md#logs-and-troubleshooting).
+
+## Constraints
+
+- The app, plugin and bridge must come from the same release.
+- The Bluetooth and access point code is written for firmware 3.65.
+- The Vita's Wi-Fi is 2.4 GHz only.
+- CarPlay is wireless only and needs identity files you supply.
+
+## Current limitations
+
+| Feature | Status |
+| --- | --- |
+| Android Auto over USB | Works; the plugin accepts Google, Samsung, Motorola, OnePlus and Xiaomi phones |
+| Android Auto through Headunit Server | Works in testing |
+| Android Auto over Bluetooth, and the Vita's own network | Works in testing; experimental |
+| CarPlay picture, touch and sound | Works in testing |
+| CarPlay microphone and buffered music | Built, not yet tried on a Vita |
+| Night mode and quieter music during navigation prompts | Built, not yet tried on a Vita |
+| Charging the Vita while wired | Depends on the adapter; Vita Auto does not control charging |
+
+## Roadmap
+
+Stability updates.
+[Open a feature request](https://github.com/Gavwalsh15/Vita_Auto/issues/new/choose) or add
+your use case to an existing one.
 
 ## License
 

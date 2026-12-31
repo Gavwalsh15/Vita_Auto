@@ -630,6 +630,13 @@ bool Session::Impl::open(core::MediaChannel channel, uint32_t& port)
     }
     if (fd < 0)
         return false;
+    // A new stream has its own RTP clock.
+    if (channel == core::MediaChannel::AudioMain)
+        audioHasRtp[0] = false;
+    else if (channel == core::MediaChannel::AudioAlt)
+        audioHasRtp[1] = false;
+    else if (channel == core::MediaChannel::AudioMainHigh)
+        audioHasRtp[2] = false;
     watch(slot, fd);
     return true;
 }

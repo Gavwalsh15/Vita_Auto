@@ -16,7 +16,6 @@ int ksceVitaAutoUsbWake(void);
 int ksceVitaAutoUsbWrite(const void *buffer, uint32_t length);
 int ksceVitaAutoUsbGetAccessoryActivateResult(void);
 int ksceVitaAutoUsbGetHostModeResult(void);
-int ksceVitaAutoUsbGetChargeResult(void);
 int ksceVitaAutoUsbGetDriverRegisterResult(void);
 unsigned int ksceVitaAutoUsbGetLastVidPid(void);
 int ksceVitaAutoUsbGetLastFailureStage(void);

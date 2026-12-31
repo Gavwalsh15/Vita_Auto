@@ -395,7 +395,13 @@ struct Decoder {
             else if (nibble == 0x8 || nibble == 0x9) out = Plist::boolean(nibble == 0x9);
             else return false;
             return true;
-        case 0x1: // 1, 2, 4 bytes unsigned; 8 bytes signed
+        case 0x1: // 1, 2, 4 bytes unsigned; 8 bytes signed; 16 bytes for an unsigned value past INT64_MAX
+            if (nibble == 4) {
+                uint64_t high;
+                if (!read_be(at, 8, high) || high != 0 || !read_be(at + 8, 8, value)) return false;
+                out = Plist::unsigned_integer(value);
+                return true;
+            }
             if (nibble > 3 || !read_be(at, 1u << nibble, value)) return false;
             out = Plist::integer(static_cast<int64_t>(value));
             return true;

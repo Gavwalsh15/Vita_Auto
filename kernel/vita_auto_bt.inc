@@ -434,51 +434,40 @@ static int btConnectIsPhone(uint32_t mac0, uint32_t mac1)
 {
     if (g_btClassKnown && g_btClassMac0 == mac0 && g_btClassMac1 == mac1)
         return ((g_btClassValue >> 8) & 0x1f) == BT_CLASS_MAJOR_PHONE;
-    return 1; // No class seen
+    // No class seen: a phone, unless another one is already linked.
+    return !g_btPeerValid || (g_btPeerMac0 == mac0 && g_btPeerMac1 == mac1);
 }
 
-// Runs in the worker thread (inside the CB wait): only read the event and record it.
-static int btCallback(int notifyId, int notifyCount, int notifyArg, void *common)
+static void btHandleEvent(const SceBtEvent *ev)
 {
-    SceBtEvent ev;
-    int ret;
-    (void)notifyId; (void)notifyCount; (void)notifyArg; (void)common;
-
-    while ((ret = ksceBtReadEvent(&ev, 1)) == (int)SCE_BT_ERROR_CB_OVERFLOW)
-        ;
-    if (ret <= 0)
-        return 0;
-
-    {
-        const uint32_t head = g_btEventHead;
-        const uint32_t next = (head + 1) % BT_EVENT_LOG_SIZE;
-        if (next != g_btEventTail) {
-            g_btEventLog[head].timeMs = ksceKernelGetSystemTimeLow() / 1000;
-            memcpy(g_btEventLog[head].data, ev.data, sizeof(ev.data));
-            __sync_synchronize();
-            g_btEventHead = next;
-        }
+    const uint32_t head = g_btEventHead;
+    const uint32_t next = (head + 1) % BT_EVENT_LOG_SIZE;
+    if (next != g_btEventTail) {
+        g_btEventLog[head].timeMs = ksceKernelGetSystemTimeLow() / 1000;
+        memcpy(g_btEventLog[head].data, ev->data, sizeof(ev->data));
+        __sync_synchronize();
+        g_btEventHead = next;
     }
-    if (ev.id == BT_EVENT_INCOMING_CLASS) {
-        g_btClassMac0 = ev.mac0;
-        g_btClassMac1 = ev.mac1;
-        g_btClassValue = ev.unk3 & 0xffffffu;
+    if (ev->id == BT_EVENT_INCOMING_CLASS) {
+        g_btClassMac0 = ev->mac0;
+        g_btClassMac1 = ev->mac1;
+        g_btClassValue = ev->unk3 & 0xffffffu;
         g_btClassKnown = 1;
-    } else if (ev.id == BT_EVENT_CONNECTED) {
-        if (btConnectIsPhone(ev.mac0, ev.mac1)) {
-            g_btPeerMac0 = ev.mac0;
-            g_btPeerMac1 = ev.mac1;
+    } else if (ev->id == BT_EVENT_CONNECTED) {
+        if (btConnectIsPhone(ev->mac0, ev->mac1)) {
+            g_btPeerMac0 = ev->mac0;
+            g_btPeerMac1 = ev->mac1;
             __sync_synchronize();
             g_btPeerValid = 1;
             if (g_btState == VITA_AUTO_BT_READY)
                 g_btState = VITA_AUTO_BT_LINKED;
             if (g_btcEnabled)
-                btcRequestOpen(ev.mac0, ev.mac1);
+                btcRequestOpen(ev->mac0, ev->mac1);
             btWakeReader(BT_READ_WAKE);
         }
-    } else if (ev.id == BT_EVENT_DISCONNECTED) {
+    } else if (ev->id == BT_EVENT_DISCONNECTED) {
         // Only the phone's own disconnect ends the link; a PC leaving must not.
-        if (g_btPeerValid && ev.mac0 == g_btPeerMac0 && ev.mac1 == g_btPeerMac1) {
+        if (g_btPeerValid && ev->mac0 == g_btPeerMac0 && ev->mac1 == g_btPeerMac1) {
             g_btPeerValid = 0;
             if (g_btState == VITA_AUTO_BT_LINKED)
                 g_btState = VITA_AUTO_BT_READY;
@@ -487,7 +476,22 @@ static int btCallback(int notifyId, int notifyCount, int notifyArg, void *common
             btWakeReader(BT_READ_WAKE);
         }
     }
-    return 0;
+}
+
+// Runs in the worker thread (inside the CB wait). One callback may stand for several events.
+static int btCallback(int notifyId, int notifyCount, int notifyArg, void *common)
+{
+    SceBtEvent ev;
+    int ret;
+    (void)notifyId; (void)notifyCount; (void)notifyArg; (void)common;
+
+    for (;;) {
+        while ((ret = ksceBtReadEvent(&ev, 1)) == (int)SCE_BT_ERROR_CB_OVERFLOW)
+            ;
+        if (ret <= 0)
+            return 0;
+        btHandleEvent(&ev);
+    }
 }
 
 // Discoverable: SceBt refuses (0x802f1503) until the stack is up, so retry until it sticks.
@@ -743,9 +747,13 @@ static int btReadWaitTimed(void *userBuffer, uint32_t capacity, uint32_t timeout
     if (!g_btClaimed)
         return -1;
 
-    while (total < capacity && g_btRxTail != g_btRxHead) {
+    while (total < capacity) {
         const uint32_t tail = g_btRxTail;
-        uint32_t run = (g_btRxHead > tail ? g_btRxHead : BT_RX_FIFO_SIZE) - tail;
+        const uint32_t head = g_btRxHead;
+        uint32_t run;
+        if (tail == head)
+            break;
+        run = (head > tail ? head : BT_RX_FIFO_SIZE) - tail;
         if (run > capacity - total)
             run = capacity - total;
         if (ksceKernelMemcpyKernelToUser(

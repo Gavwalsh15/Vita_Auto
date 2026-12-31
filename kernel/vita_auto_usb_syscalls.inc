@@ -30,7 +30,6 @@ static void restoreHostModeAfterResume(void)
         return;
     }
     g_hostModeChanged = 1;
-    enableUsbCharging();
     vitaUsbLogInfo("[VitaAutoUSB] Host mode restored after resume\n");
 }
 
@@ -116,7 +115,6 @@ static int usbStart(void)
     g_driverRegisterResult = 0;
     g_hostModeResult = 0;
     g_accessoryActivateResult = 0;
-    g_usbChargeResult = 0x7fffffff;
     g_previousHostMode = ksceUsbServMacGet(USB_HOST_PORT);
     if (g_previousHostMode != USB_HOST_MODE &&
         g_previousHostMode != USB_DEVICE_MODE) {
@@ -145,7 +143,6 @@ static int usbStart(void)
             goto failed;
         g_hostModeChanged = 1;
     }
-    enableUsbCharging();
 
     result = 0;
     goto done;
@@ -190,7 +187,8 @@ static int appWatchMain(SceSize args, void *argp)
         if (nowUs - lastPollUs > 4 * APP_WATCH_POLL_US)
             g_appLastPingUs = nowUs;
         lastPollUs = nowUs;
-        if (appUsesPlugin() && nowUs - g_appLastPingUs > APP_WATCH_TIMEOUT_US) {
+        // Negative when a ping landed after nowUs.
+        if (appUsesPlugin() && (int64_t)(nowUs - g_appLastPingUs) > APP_WATCH_TIMEOUT_US) {
             ksceDebugPrintf("[VitaAuto] app stopped responding; releasing USB and Bluetooth\n");
             usbStop();
             btDisable();
@@ -243,11 +241,6 @@ static int usbGetAccessoryActivateResult(void)
 static int usbGetHostModeResult(void)
 {
     return g_hostModeResult;
-}
-
-static int usbGetChargeResult(void)
-{
-    return g_usbChargeResult;
 }
 
 static int usbGetDriverRegisterResult(void)
@@ -632,16 +625,6 @@ int ksceVitaAutoUsbGetAccessoryActivateResult(void)
     int result;
     ENTER_SYSCALL(syscallState);
     result = usbGetAccessoryActivateResult();
-    EXIT_SYSCALL(syscallState);
-    return result;
-}
-
-int ksceVitaAutoUsbGetChargeResult(void)
-{
-    int syscallState;
-    int result;
-    ENTER_SYSCALL(syscallState);
-    result = usbGetChargeResult();
     EXIT_SYSCALL(syscallState);
     return result;
 }

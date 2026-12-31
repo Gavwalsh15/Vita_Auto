@@ -196,6 +196,7 @@ int run()
                 } else if (disconnectCombo) {
                     vitaLog("app: disconnect requested%s", running ? "" : " (not running)");
                     disconnectRequested = true;
+                    modeSwitchPending = false;
                     retryPending = false;
                     if (running)
                         direct_session::requestStop();
@@ -233,6 +234,7 @@ int run()
                 } else if (!running && restartAllowed && (pressed & SCE_CTRL_CROSS)) {
                     disconnectRequested = false;
                     retryPending = true;
+                    retryAtUs = 0;
                     nextScreenUs = 0;
                 }
             }

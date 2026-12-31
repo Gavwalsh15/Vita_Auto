@@ -161,6 +161,7 @@ void BtBootstrap::resetHandshake()
     doneAtUs_ = 0;
     rx_.clear();
     nextResendUs_ = 0;
+    phoneMessages_ = 0;
     infoSent_ = false;
     handshakeStartUs_ = 0;
     infoSentUs_ = 0;

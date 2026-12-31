@@ -10,6 +10,7 @@ namespace audio {
 
 // AAC-LC through the Vita's hardware decoder (SceAudiodec). The phone sends raw
 // access units; the decoder wants ADTS, so each unit gets a header in front.
+// Decoders share one library: open and close them all from the same thread.
 class AacDecoder {
 public:
     AacDecoder() = default;
@@ -30,7 +31,6 @@ private:
 
     bool open_ = false;
     bool libraryUp_ = false;
-    bool moduleLoaded_ = false;
     uint32_t sampleRate_ = 0;
     uint8_t channels_ = 0;
     int lastError_ = 0;
