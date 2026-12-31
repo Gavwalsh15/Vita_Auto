@@ -60,9 +60,47 @@ In a car there is no router: use the phone's hotspot with the Headunit Server
 name, or the phone may roam to 5 GHz and Android Auto drops), or the Vita's own
 access point below.
 
-The `bt-bootstrap:` log lines record every message; ids, fields and order were
-checked against WirelessAndroidAutoDongle, but the port (5288) and BSSID text format
-are unconfirmed against a real phone.
+The `bt-bootstrap:` log lines record the exchange. A paired POCO F9 Ultra
+running Android 16 and Android Auto 18.2.664664 joined the Vita hotspot and
+connected to port 5288 on a PCH-1101 running 3.65. This was a reconnect test
+with the Android Auto service already cached on the phone.
+
+### Reconnecting a saved phone
+
+If the phone connects before Vita Auto opens, the Vita can report an existing
+Bluetooth connection while the plugin is still waiting for a peer. For this
+case, set `bt_recover_early=on` in the [settings file](setup.md#settings).
+The app gives the plugin two seconds to see the phone. If the saved link
+still exists without a peer, the app disconnects it once, waits two seconds
+and resumes dialing. This is off by default. The initial check runs before
+the app can distinguish Android Auto from CarPlay.
+
+### Keeping music on a headset or car stereo
+
+On some phones, turning off **Media audio** for the paired Vita also prevents
+Android Auto from starting. Leave that profile enabled. Connect the headset
+or stereo to the phone first, then try these options in the settings file.
+
+```
+audio=phone
+bt_release_audio=on
+```
+
+With the Vita hosting a password-protected hotspot, let Android Auto request
+Wi-Fi automatically. On the tested POCO, selecting the hotspot manually
+routed internet traffic to the Vita. Android Auto's own request kept mobile
+data available.
+
+Once the remembered phone acknowledges the Bluetooth exchange and the Vita
+displays Android Auto video, the app waits two seconds and drops the entire
+Vita–phone Bluetooth link once. Projection continues over Wi-Fi on the tested
+phone. Android picks the next audio output, which may be the phone speaker.
+The app does not select a particular headset.
+
+This option is off by default. Leave it off if calls or projection need a
+persistent Bluetooth link. The app skips the disconnect on automatic retries.
+It also skips it for USB, Headunit Server, CarPlay, router Wi-Fi, an open
+hotspot or a phone that was not already saved at launch.
 
 ## The Vita's own access point (experimental)
 

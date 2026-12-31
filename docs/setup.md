@@ -84,6 +84,8 @@ with a description of each at the top (lines without `=` are comments):
 
 ```
 audio=vita              vita | phone
+bt_recover_early=off    on = retry a saved Bluetooth link that predates the app
+bt_release_audio=off    on = release Bluetooth after video on the Vita hotspot (audio=phone)
 connection=auto         auto | usb | wifi
 host=                   Headunit Server address (wireless.md)
 bluetooth_name=Vita Auto  also the name of the network the Vita hosts
