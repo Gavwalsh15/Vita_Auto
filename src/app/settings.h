@@ -22,6 +22,7 @@ inline const char* connectionModeName(ConnectionMode mode)
 // Everything the user can change, kept in one file (config::SETTINGS_PATH).
 struct Settings {
     bool audioOnVita = true;
+    bool releasePhoneAudio = false;
     ConnectionMode connection = ConnectionMode::Auto;
     char host[40] = {};
     WirelessConfig wireless;

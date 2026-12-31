@@ -18,6 +18,7 @@ struct WifiNetInfo {
 };
 
 struct WirelessConfig {
+    bool recoverEarlyLink = false;
     char bluetoothName[32] = "Vita Auto";
     char recoverDeviceName[64] = {};
     char wifiPassword[64] = {};

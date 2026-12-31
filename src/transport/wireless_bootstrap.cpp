@@ -7,7 +7,8 @@ bool WirelessBootstrap::begin(bool (*cancelled)())
     apUp_ = false;
     // Bluetooth needs a listener to hand the phone, so both must start.
     if (!listener_.beginOpen(cancelled) ||
-        !bt_.begin(config_.bluetoothName, config_.recoverDeviceName, config_.lastPhone)) {
+        !bt_.begin(config_.bluetoothName, config_.recoverDeviceName, config_.lastPhone,
+                   config_.recoverEarlyLink)) {
         bt_.end();
         listener_.close();
         return false;
@@ -46,6 +47,12 @@ void WirelessBootstrap::handOff()
     bt_.handOff();
 }
 
+void WirelessBootstrap::releasePhoneAudio()
+{
+    if (apUp_ && config_.wifiApPassword[0] != '\0')
+        bt_.releasePhoneAudio();
+}
+
 void WirelessBootstrap::handOffToCarplay()
 {
     bt_.detach();
@@ -54,8 +61,10 @@ void WirelessBootstrap::handOffToCarplay()
 
 void WirelessBootstrap::end()
 {
-    listener_.close();
+    // Join the DHCP worker and close its socket before the last TCP
+    // transport releases SceNet.
     network_.end();
+    listener_.close();
     listener_.useOwnAccessPoint(false);
     apUp_ = false;
     bt_.end();

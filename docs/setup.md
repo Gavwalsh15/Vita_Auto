@@ -93,6 +93,8 @@ The app writes every option, with a description, to
 | Option | Default | Values |
 | --- | --- | --- |
 | `audio` | `vita` | `vita` or `phone`: the Music + Nav choice |
+| `bt_recover_early` | `off` | `on`: [reconnect a phone](wireless.md#reconnecting-a-saved-phone) that linked before the app opened |
+| `bt_release_audio` | `off` | `on`, with `audio=phone`: [keep music on a headset or stereo](wireless.md#keeping-music-on-a-headset-or-car-stereo) |
 | `connection` | `auto` | `auto`, `usb` or `wifi` |
 | `host` | empty | Phone's address for [Headunit Server](wireless.md#headunit-server) |
 | `bluetooth_name` | `Vita Auto` | Name the phone sees, and of the Vita's own network; empty keeps yours |

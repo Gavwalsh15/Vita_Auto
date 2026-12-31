@@ -313,6 +313,8 @@ int runDirectSession()
     uint64_t lastFocusCycleUs = 0;
     uint64_t focusRegainAtUs = 0;
     uint64_t nextNightCheckUs = 0;
+    bool releasePending = g_settings.releasePhoneAudio && !g_settings.audioOnVita;
+    uint64_t releaseAtUs = 0;
     while (!stopRequested() && transport.connected() &&
            session.state() != android_auto::DirectState::Error)
     {
@@ -321,6 +323,16 @@ int runDirectSession()
         if (verdict.error != AppError::None) {
             recordAppError(verdict.error, verdict.detail);
             break;
+        }
+        // Wait for displayed video, not just a TCP connection. Give the
+        // phone two seconds to settle without blocking the session loop.
+        if (releasePending && videoFrames && video::pipeline::hasPresentedFrame()) {
+            if (releaseAtUs == 0)
+                releaseAtUs = loopNowUs + 2000000;
+            else if (loopNowUs >= releaseAtUs) {
+                releasePending = false;
+                transport.releasePhoneAudio();
+            }
         }
         if (loopNowUs >= nextNightCheckUs) {
             nextNightCheckUs = loopNowUs + 1000000;

@@ -47,6 +47,35 @@ The app remembers the last phone and calls it at launch: three tries, 20 seconds
 
 Bluetooth is only touched while the app is open, never at boot.
 
+### Reconnecting a saved phone
+
+If the phone connects before Vita Auto opens, the app can miss it and keep waiting. Set
+`bt_recover_early=on` in the [settings file](setup.md#settings) for this. The app waits two
+seconds for the phone to show up. If it does not, the app drops the old link once, waits two
+seconds and calls the phone again. This also applies to an iPhone.
+
+### Keeping music on a headset or car stereo
+
+Some phones play their sound through the Vita even with **Music + Nav** set to Phone.
+Turning off **Media audio** for the Vita on the phone can stop Android Auto from starting, so
+leave it on. Connect the headset or stereo to the phone first, then set:
+
+```text
+audio=phone
+bt_release_audio=on
+```
+
+Two seconds after the picture appears, the app drops the whole Bluetooth link between the
+Vita and the phone. Android Auto continues over Wi-Fi, and Android picks where the sound
+goes, which may be the phone's speaker. Leave this off if calls or Android Auto need the
+Bluetooth link.
+
+- It only works on [the Vita's own network](#the-vitas-own-network) with a password, and
+  with a phone the app already remembered at launch.
+- It is skipped on automatic retries.
+- Let Android Auto join the network by itself. On the tested phone, choosing it by hand sent
+  internet traffic to the Vita.
+
 ## The Vita's own network
 
 When the app opens and the Vita is on no Wi-Fi network, it makes one, named after
@@ -76,6 +105,9 @@ How it works inside is in [architecture.md](architecture.md#the-vitas-own-networ
 - Expect more stutter than over USB.
 - Some hotspots keep their clients apart, or use 10.x.x.x addresses, where the Headunit
   Server reportedly fails.
+- `bt_recover_early` and `bt_release_audio` are new. An early version of both ran on a
+  PCH-1101 with a POCO F9 Ultra (Android 16) that had used Android Auto on the Vita before.
+  Calls, CarPlay and other phones are untested.
 - Both ways are tested with few phones. Please
   [report](https://github.com/Gavwalsh15/Vita_Auto/issues/new/choose) what works.
 

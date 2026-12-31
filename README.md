@@ -66,7 +66,8 @@ In an existing checkout, run `git submodule update --init --recursive` first. Th
 files are written to `dist/`. Install them together and reboot the Vita.
 
 For the diagnostic build, add `-DVITA_AUTO_VERBOSE_LOGGING=ON -DVITA_AUTO_PERFORMANCE=ON`.
-There is no automated test suite: check changes on a Vita and read the
+The Bluetooth reconnect code has PC tests: run `sh tests/bluetooth/run.sh` with a C++17
+compiler. Check everything else on a Vita and read the
 [log](docs/setup.md#logs-and-troubleshooting).
 
 ## Constraints
@@ -83,6 +84,7 @@ There is no automated test suite: check changes on a Vita and read the
 | Android Auto over USB | Works; the plugin accepts Google, Samsung, Motorola, OnePlus and Xiaomi phones |
 | Android Auto through Headunit Server | Works in testing |
 | Android Auto over Bluetooth, and the Vita's own network | Works in testing; experimental |
+| Early Bluetooth reconnect and releasing phone audio | Off by default; an early version worked on one phone |
 | CarPlay picture, touch and sound | Works in testing |
 | CarPlay microphone and buffered music | Built, not yet tried on a Vita |
 | Night mode and quieter music during navigation prompts | Built, not yet tried on a Vita |
